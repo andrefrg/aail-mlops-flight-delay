@@ -12,6 +12,7 @@ from flask import Flask, g, jsonify, request
 from werkzeug.exceptions import HTTPException
 from flight_delay.leaderboard import batch_key, store_batch
 from flight_delay.models.inference import prepare_instances
+from flight_delay.monitoring import store as monitoring
 
 
 LOGGER = logging.getLogger(__name__)
@@ -54,7 +55,8 @@ def load_model(model_path=None):
             raise RuntimeError(f"Unable to load model from {source}") from exc
     else:
         source = Path(
-            model_path if model_path is not None
+            model_path
+            if model_path is not None
             else os.environ.get("MODEL_PATH", DEFAULT_MODEL_PATH)
         )
         try:
@@ -149,6 +151,13 @@ def create_app(model=None, max_batch_size=None):
             LOGGER.error("Starting without a model; /health and /classify return 503.")
             model = None
     app.config["MODEL"] = model
+    app.config["MONITORING_ENABLED"] = (
+        os.environ.get("MONITORING_ENABLED", "false").lower() == "true"
+    )
+    app.config["MONITORING_DB_PATH"] = os.environ.get(
+        "MONITORING_DB_PATH", "/app/data/monitoring/metrics.sqlite3"
+    )
+    app.config["MONITORING_WRITE_OK"] = True
 
     @app.before_request
     def _start_timer():
@@ -170,6 +179,18 @@ def create_app(model=None, max_batch_size=None):
             elapsed_ms,
         )
         response.headers["X-Request-ID"] = getattr(g, "request_id", "-")
+        if app.config["MONITORING_ENABLED"]:
+            try:
+                monitoring.record_http(
+                    app.config["MONITORING_DB_PATH"],
+                    request.url_rule.rule if request.url_rule else "other",
+                    response.status_code,
+                    elapsed_ms / 1000,
+                )
+                app.config["MONITORING_WRITE_OK"] = True
+            except (OSError, sqlite3.Error):
+                app.config["MONITORING_WRITE_OK"] = False
+                LOGGER.exception("Unable to persist HTTP monitoring")
         return response
 
     @app.errorhandler(Exception)
@@ -183,7 +204,10 @@ def create_app(model=None, max_batch_size=None):
     def health():
         if app.config["MODEL"] is None:
             return jsonify({"status": "model_not_loaded"}), 503
-        return jsonify({"status": "ok", "model_version": app.config["MODEL_VERSION"]})
+        status = {"status": "ok", "model_version": app.config["MODEL_VERSION"]}
+        if app.config["MONITORING_ENABLED"]:
+            status["monitoring_write_ok"] = app.config["MONITORING_WRITE_OK"]
+        return jsonify(status)
 
     @app.post("/classify")
     def classify():

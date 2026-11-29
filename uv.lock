@@ -2577,6 +2577,7 @@ notebooks = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "prometheus-client" },
     { name = "pytest" },
 ]
 
@@ -2602,7 +2603,10 @@ requires-dist = [
 provides-extras = ["notebooks"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8.0.0" }]
+dev = [
+    { name = "prometheus-client", specifier = ">=0.20,<1" },
+    { name = "pytest", specifier = ">=8.0.0" },
+]
 
 [[package]]
 name = "lark"

@@ -1,0 +1,68 @@
+name: flight-monitoring
+services:
+  monitor:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.monitor
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 0.5
+    environment:
+      MONITORING_DB_PATH: /app/data/monitoring/metrics.sqlite3
+      MONITORING_MAX_DB_MB: 16
+      API_HEALTH_URL: ${MONITOR_API_HEALTH_URL:-http://host.docker.internal:9000/health}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - api-data:/app/data
+    ports:
+      - 127.0.0.1:${MONITOR_PORT:-9101}:9101
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=1GB
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - 127.0.0.1:${PROMETHEUS_PORT:-9090}:9090
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  grafana:
+    image: grafana/grafana:12.3.0
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 0.5
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Define GRAFANA_ADMIN_PASSWORD outside Git}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports:
+      - 127.0.0.1:${GRAFANA_PORT:-3000}:3000
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  api-data:
+    external: true
+    name: ${MONITOR_API_VOLUME:-flight-delay-leaderboard}
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,13 @@
+FROM python:3.10-slim
+WORKDIR /app
+RUN pip install --no-cache-dir Flask==3.1.2 gunicorn==23.0.0 \
+    && groupadd --system app && useradd --system --gid app --home-dir /app app \
+    && install -d -o app -g app /app/data/monitoring
+COPY --chown=app:app src/flight_delay/monitoring ./src/flight_delay/monitoring
+COPY --chown=app:app scripts/monitor.py ./scripts/monitor.py
+ENV PYTHONPATH=/app/src
+USER app
+EXPOSE 9101
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/health', timeout=3)"
+CMD ["python", "scripts/monitor.py"]

@@ -1,6 +1,6 @@
-# Parte 1 — dados, features e modelo
+# Dados, features, modelo e monitorização
 
-Esta contribuição cobre apenas:
+A contribuição de dados e modelo cobre:
 
 1. Auditoria de qualidade e ausentes.
 2. Seleção explícita de features pré-partida.
@@ -88,3 +88,8 @@ O acesso ao DVC tem de funcionar sem interação no runner. Os CSVs ocupam cerca
 de 6 GB, além do espaço necessário para a cache e o treino.
 
 Os testes E2E e a promoção ainda estão por integrar e validar.
+
+## Monitorização
+
+Implementação, inventário das VMs, limites e instalação em [docs/monitoring.md](docs/monitoring.md).
+A ativação em produção é opt-in; não instalar com o filesystem cheio.
