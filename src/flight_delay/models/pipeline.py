@@ -84,7 +84,7 @@ def make_pipeline(variant, config):
             max_iter=variant.get("max_iter", 5000),
             random_state=config.get("seed", 42),
         )
-        elif estimator == "HistGradientBoostingClassifier":
+    elif estimator == "HistGradientBoostingClassifier":
         categorical_mask = [True] * len(categories) + [False] * len(numerics)
         model = HistGradientBoostingClassifier(
             max_iter=variant.get("max_iter", 200),
