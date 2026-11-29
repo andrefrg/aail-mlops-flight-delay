@@ -1,0 +1,8 @@
+# Copiar para .env.monitoring na VM da API (ficheiro ignorado pelo Git).
+GRAFANA_ADMIN_USER=admin
+GRAFANA_ADMIN_PASSWORD=replace-with-your-own-password
+MONITOR_API_VOLUME=flight-delay-leaderboard
+MONITOR_API_HEALTH_URL=http://host.docker.internal:9000/health
+GRAFANA_PORT=3000
+PROMETHEUS_PORT=9090
+MONITOR_PORT=9101

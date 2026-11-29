@@ -60,6 +60,7 @@ jobs:
       MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PASSWORD }}
       PRODUCTION_CONTAINER: flight-delay-api
       API_BASE_URL: http://127.0.0.1:9000
+      MONITORING_ENABLED: ${{ vars.MONITORING_ENABLED || 'false' }}
     steps:
       - name: Preparar o caminho do artefacto
         run: echo "DEPLOY_DIR=$RUNNER_TEMP/flight-production-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
@@ -102,6 +103,10 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ github.token }}
+
+      - name: Confirmar margem para monitorizacao antes de alterar o servico
+        if: vars.MONITORING_ENABLED == 'true'
+        run: bash scripts/check_monitoring_host.sh
 
       - name: Descarregar e confirmar a imagem de produção
         shell: bash
@@ -146,6 +151,7 @@ jobs:
             --mount type=volume,src=flight-delay-leaderboard,dst=/app/data \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
             -e MLFLOW_MODEL_NAME -e "MODEL_ALIAS=$COMMIT_SHA" -e "MODEL_VERSION=$COMMIT_SHA" \
+            -e MONITORING_ENABLED -e MONITORING_DB_PATH=/app/data/monitoring/metrics.sqlite3 \
             "$SERVING_IMAGE_ID"
           python3 -m unittest discover -s tests -p test_e2e.py -v
           python3 - <<'PY'
@@ -159,6 +165,12 @@ jobs:
               raise SystemExit(f"A API respondeu com uma versão diferente da esperada: {version!r}")
           PY
           docker update --restart unless-stopped "$PRODUCTION_CONTAINER"
+
+      - name: Arrancar monitorizacao na mesma VM da API
+        if: vars.MONITORING_ENABLED == 'true'
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: docker compose -f compose.monitoring.yml up -d --build
 
       - name: Mostrar logs da API se o deploy falhar
         if: failure() && steps.deploy-api.outcome == 'failure'

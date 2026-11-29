@@ -50,6 +50,15 @@ jobs:
       - name: Testar a promoção de modelos
         run: uv run --frozen python -m pytest tests/test_promote_model.py -v
 
+      - name: Testar monitorizacao operacional
+        run: uv run --frozen python -m pytest tests/test_monitoring.py -v
+
+      - name: Validar configuracao do Prometheus
+        run: |
+          docker run --rm --entrypoint /bin/promtool \
+            -v "$GITHUB_WORKSPACE/monitoring:/etc/prometheus:ro" \
+            prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+
 
   build-images:
     runs-on: ubuntu-latest
