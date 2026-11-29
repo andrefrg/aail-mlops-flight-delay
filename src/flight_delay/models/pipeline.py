@@ -3,12 +3,13 @@
 import numpy as np
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
-from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier
+from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier, HistGradientBoostingClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, StandardScaler, OrdinalEncoder
 from sklearn.svm import LinearSVC
+from lightgbm import LGBMClassifier
 
 from flight_delay.features.build import FlightFeatures, categorical_columns, numeric_columns
 from flight_delay.models.catboost import CatBoostClassifier
@@ -32,6 +33,7 @@ def make_pipeline(variant, config):
     estimator = variant.get("estimator", "LogisticRegression")
     features = FlightFeatures(include_engineered=engineered)
     categories = categorical_columns(include_engineered=engineered)
+    numerics = numeric_columns(include_engineered=engineered)
     if estimator == "CatBoostClassifier":
         model = CatBoostClassifier(
             cat_features=categories,
@@ -82,29 +84,68 @@ def make_pipeline(variant, config):
             max_iter=variant.get("max_iter", 5000),
             random_state=config.get("seed", 42),
         )
+        elif estimator == "HistGradientBoostingClassifier":
+        categorical_mask = [True] * len(categories) + [False] * len(numerics)
+        model = HistGradientBoostingClassifier(
+            max_iter=variant.get("max_iter", 200),
+            max_depth=variant.get("max_depth", 8),
+            learning_rate=variant.get("learning_rate", 0.1),
+            class_weight=variant.get("class_weight"),
+            categorical_features=categorical_mask,
+            early_stopping=False, 
+            random_state=config.get("seed", 42),
+        )
+    elif estimator == "LGBMClassifier":
+        model = LGBMClassifier(
+            n_estimators=variant.get("n_estimators", 300),
+            num_leaves=variant.get("num_leaves", 31),
+            learning_rate=variant.get("learning_rate", 0.05),
+            class_weight=variant.get("class_weight"),
+            n_jobs=variant.get("n_jobs", 2),
+            random_state=config.get("seed", 42),
+            verbose=-1,
+        )
     else:
         raise ValueError(f"Unsupported estimator: {estimator}")
-    encoding = ColumnTransformer(
-        [
-            (
-                "categorical",
-                OneHotEncoder(handle_unknown="ignore", sparse_output=True, dtype=np.float64),
-                categories,
-            ),
-            (
-                "numeric",
-                Pipeline(
-                    [
-                        ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
-                        ("scale", StandardScaler()),
-                    ]
+    if estimator == "HistGradientBoostingClassifier":
+        encoding = ColumnTransformer(
+            [
+                (
+                    "categorical",
+                    OrdinalEncoder(
+                        handle_unknown="use_encoded_value",
+                        unknown_value=np.nan,   # valores nunca vistos tratados como em falta
+                        max_categories=254,     # HistGB aceita no máximo 255 categorias
+                        dtype=np.float64,
+                    ),
+                    categories,
                 ),
-                numeric_columns(include_engineered=engineered),
-            ),
-        ],
-        sparse_threshold=1.0,
-        remainder="drop",
-    )
+                ("numeric", "passthrough", numerics),  # HistGB lida com NaN nativamente
+            ],
+            remainder="drop",
+        )
+    else:
+        encoding = ColumnTransformer(
+            [
+                (
+                    "categorical",
+                    OneHotEncoder(handle_unknown="ignore", sparse_output=True, dtype=np.float64),
+                    categories,
+                ),
+                (
+                    "numeric",
+                    Pipeline(
+                        [
+                            ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
+                            ("scale", StandardScaler()),
+                        ]
+                    ),
+                    numerics,
+                ),
+            ],
+            sparse_threshold=1.0,
+            remainder="drop",
+        )
     return Pipeline(
         [
             ("features", features),
