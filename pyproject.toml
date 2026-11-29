@@ -23,7 +23,7 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [dependency-groups]
-dev = ["pytest>=8.0.0"]
+dev = ["pytest>=8.0.0", "prometheus-client>=0.20,<1"]
 
 [project.optional-dependencies]
 notebooks = ["jupyterlab>=4,<5", "ipykernel>=6,<8", "matplotlib>=3.8,<4"]
