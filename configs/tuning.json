@@ -1,0 +1,341 @@
+{
+  "seed": 42,
+  "years": [
+    2022,
+    2023
+  ],
+  "chunksize": 100000,
+  "sample_per_month": 30000,
+  "gap_days": 7,
+  "features": [
+    "FlightDate",
+    "Reporting_Airline",
+    "Origin",
+    "Dest",
+    "CRSDepTime",
+    "CRSArrTime",
+    "CRSElapsedTime",
+    "Distance"
+  ],
+  "validation_start": "2023-01-01",
+  "holdout_start": "2023-07-01",
+  "end_exclusive": "2024-01-01",
+  "folds": [
+    {
+      "name": "2022_Q4",
+      "validation_start": "2022-10-01",
+      "validation_end": "2023-01-01"
+    },
+    {
+      "name": "2023_Q1",
+      "validation_start": "2023-01-01",
+      "validation_end": "2023-04-01"
+    },
+    {
+      "name": "2023_Q2",
+      "validation_start": "2023-04-01",
+      "validation_end": "2023-07-01"
+    }
+  ],
+  "variants": [
+    {
+      "name": "balanced_linear_svc",
+      "estimator": "LinearSVC",
+      "C": 0.1,
+      "class_weight": "balanced",
+      "max_iter": 5000
+    },
+    {
+      "name": "linear_svc_C0.001",
+      "estimator": "LinearSVC",
+      "C": 0.001,
+      "class_weight": "balanced",
+      "max_iter": 5000,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "linear_svc_C0.01",
+      "estimator": "LinearSVC",
+      "C": 0.01,
+      "class_weight": "balanced",
+      "max_iter": 5000,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "linear_svc_C0.03",
+      "estimator": "LinearSVC",
+      "C": 0.03,
+      "class_weight": "balanced",
+      "max_iter": 5000,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "linear_svc_C0.3",
+      "estimator": "LinearSVC",
+      "C": 0.3,
+      "class_weight": "balanced",
+      "max_iter": 5000,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "linear_svc_C1.0",
+      "estimator": "LinearSVC",
+      "C": 1.0,
+      "class_weight": "balanced",
+      "max_iter": 5000,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "linear_svc_C0.1_uniform",
+      "estimator": "LinearSVC",
+      "C": 0.1,
+      "class_weight": null,
+      "max_iter": 5000,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "baseline_lightgbm_balanced",
+      "estimator": "LGBMClassifier",
+      "feature_set": "baseline",
+      "n_estimators": 300,
+      "num_leaves": 31,
+      "learning_rate": 0.05,
+      "class_weight": "balanced",
+      "n_jobs": 2
+    },
+    {
+      "name": "baseline_lightgbm_uniform",
+      "estimator": "LGBMClassifier",
+      "feature_set": "baseline",
+      "n_estimators": 300,
+      "num_leaves": 31,
+      "learning_rate": 0.05,
+      "class_weight": null,
+      "n_jobs": 2
+    },
+    {
+      "name": "baseline_lightgbm_leaves15",
+      "estimator": "LGBMClassifier",
+      "feature_set": "baseline",
+      "n_estimators": 300,
+      "num_leaves": 15,
+      "learning_rate": 0.05,
+      "class_weight": "balanced",
+      "n_jobs": 2
+    },
+    {
+      "name": "baseline_lightgbm_leaves63",
+      "estimator": "LGBMClassifier",
+      "feature_set": "baseline",
+      "n_estimators": 300,
+      "num_leaves": 63,
+      "learning_rate": 0.05,
+      "class_weight": "balanced",
+      "n_jobs": 2
+    },
+    {
+      "name": "baseline_lightgbm_trees150",
+      "estimator": "LGBMClassifier",
+      "feature_set": "baseline",
+      "n_estimators": 150,
+      "num_leaves": 31,
+      "learning_rate": 0.05,
+      "class_weight": "balanced",
+      "n_jobs": 2
+    },
+    {
+      "name": "baseline_lightgbm_trees600",
+      "estimator": "LGBMClassifier",
+      "feature_set": "baseline",
+      "n_estimators": 600,
+      "num_leaves": 31,
+      "learning_rate": 0.05,
+      "class_weight": "balanced",
+      "n_jobs": 2
+    },
+    {
+      "name": "baseline_catboost_sqrt_balanced",
+      "estimator": "CatBoostClassifier",
+      "feature_set": "baseline",
+      "iterations": 250,
+      "depth": 6,
+      "learning_rate": 0.1,
+      "auto_class_weights": "SqrtBalanced",
+      "thread_count": 2
+    },
+    {
+      "name": "baseline_catboost_balanced",
+      "estimator": "CatBoostClassifier",
+      "feature_set": "baseline",
+      "iterations": 250,
+      "depth": 6,
+      "learning_rate": 0.1,
+      "auto_class_weights": "Balanced",
+      "thread_count": 2
+    },
+    {
+      "name": "baseline_catboost_uniform",
+      "estimator": "CatBoostClassifier",
+      "feature_set": "baseline",
+      "iterations": 250,
+      "depth": 6,
+      "learning_rate": 0.1,
+      "auto_class_weights": null,
+      "thread_count": 2
+    },
+    {
+      "name": "baseline_catboost_depth4",
+      "estimator": "CatBoostClassifier",
+      "feature_set": "baseline",
+      "iterations": 250,
+      "depth": 4,
+      "learning_rate": 0.1,
+      "auto_class_weights": "SqrtBalanced",
+      "thread_count": 2
+    },
+    {
+      "name": "baseline_catboost_depth8",
+      "estimator": "CatBoostClassifier",
+      "feature_set": "baseline",
+      "iterations": 250,
+      "depth": 8,
+      "learning_rate": 0.1,
+      "auto_class_weights": "SqrtBalanced",
+      "thread_count": 2
+    },
+    {
+      "name": "baseline_torch_mlp",
+      "estimator": "TorchMLPClassifier",
+      "hidden_sizes": [
+        64,
+        32
+      ],
+      "epochs": 10,
+      "batch_size": 1024,
+      "learning_rate": 0.001,
+      "class_weight": "balanced"
+    },
+    {
+      "name": "baseline_torch_mlp_wide",
+      "estimator": "TorchMLPClassifier",
+      "hidden_sizes": [
+        128,
+        64
+      ],
+      "epochs": 10,
+      "batch_size": 1024,
+      "learning_rate": 0.001,
+      "class_weight": "balanced",
+      "feature_set": "baseline"
+    },
+    {
+      "name": "baseline_torch_mlp_deep",
+      "estimator": "TorchMLPClassifier",
+      "hidden_sizes": [
+        128,
+        64,
+        32
+      ],
+      "epochs": 10,
+      "batch_size": 1024,
+      "learning_rate": 0.001,
+      "class_weight": "balanced",
+      "feature_set": "baseline"
+    },
+    {
+      "name": "baseline_torch_mlp_wide_epochs20",
+      "estimator": "TorchMLPClassifier",
+      "hidden_sizes": [
+        128,
+        64
+      ],
+      "epochs": 20,
+      "batch_size": 1024,
+      "learning_rate": 0.001,
+      "class_weight": "balanced",
+      "feature_set": "baseline"
+    },
+    {
+      "name": "baseline_torch_mlp_wide_lr0.0003",
+      "estimator": "TorchMLPClassifier",
+      "hidden_sizes": [
+        128,
+        64
+      ],
+      "epochs": 10,
+      "batch_size": 1024,
+      "learning_rate": 0.0003,
+      "class_weight": "balanced",
+      "feature_set": "baseline"
+    },
+    {
+      "name": "baseline_torch_mlp_wide_uniform",
+      "estimator": "TorchMLPClassifier",
+      "hidden_sizes": [
+        128,
+        64
+      ],
+      "epochs": 10,
+      "batch_size": 1024,
+      "learning_rate": 0.001,
+      "class_weight": null,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "baseline_torch_mlp_wide_batch512",
+      "estimator": "TorchMLPClassifier",
+      "hidden_sizes": [
+        128,
+        64
+      ],
+      "epochs": 10,
+      "batch_size": 512,
+      "learning_rate": 0.001,
+      "class_weight": "balanced",
+      "feature_set": "baseline"
+    },
+    {
+      "name": "balanced_forest_deeper",
+      "estimator": "RandomForestClassifier",
+      "n_estimators": 80,
+      "max_depth": 24,
+      "min_samples_leaf": 30,
+      "class_weight": "balanced_subsample",
+      "n_jobs": 2
+    },
+    {
+      "name": "baseline_forest_deeper_leaf15",
+      "estimator": "RandomForestClassifier",
+      "n_estimators": 80,
+      "max_depth": 24,
+      "min_samples_leaf": 15,
+      "class_weight": "balanced_subsample",
+      "n_jobs": 2,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "baseline_forest_deeper_leaf60",
+      "estimator": "RandomForestClassifier",
+      "n_estimators": 80,
+      "max_depth": 24,
+      "min_samples_leaf": 60,
+      "class_weight": "balanced_subsample",
+      "n_jobs": 2,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "balanced_extra_trees",
+      "estimator": "ExtraTreesClassifier",
+      "n_estimators": 80,
+      "max_depth": 24,
+      "min_samples_leaf": 30,
+      "class_weight": "balanced",
+      "n_jobs": 2
+    }
+  ],
+  "model": {
+    "estimator": "LogisticRegression",
+    "max_iter": 200
+  },
+  "selection_metric": "mean_validation_macro_f1"
+}
