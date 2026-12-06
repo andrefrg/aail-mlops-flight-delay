@@ -44,6 +44,8 @@ def canonical_inputs(records):
 
 
 class FlightFeatures(TransformerMixin, BaseEstimator):
+    """Prepare the original inputs and support transformers saved by earlier trainings."""
+
     def __init__(self, include_route=False, include_engineered=False):
         self.include_route = include_route
         self.include_engineered = include_engineered
