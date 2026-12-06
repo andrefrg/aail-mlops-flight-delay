@@ -1,8 +1,10 @@
-# Copiar para .env.monitoring na VM da API (ficheiro ignorado pelo Git).
+# Copiar para .env.monitoring na raiz do repositorio; nunca versionar passwords reais.
 GRAFANA_ADMIN_USER=admin
 GRAFANA_ADMIN_PASSWORD=replace-with-your-own-password
 MONITOR_API_VOLUME=flight-delay-leaderboard
-MONITOR_API_HEALTH_URL=http://host.docker.internal:9000/health
+MONITOR_API_HEALTH_URL=http://flight-delay-api:8000/health
 GRAFANA_PORT=3000
 PROMETHEUS_PORT=9090
 MONITOR_PORT=9101
+MONITORING_MAX_DB_MB=16
+MONITOR_IMAGE_TAG=latest
