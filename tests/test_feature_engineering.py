@@ -17,8 +17,8 @@ from flight_delay.models.pipeline import make_pipeline
 from test_baseline import fixture
 
 
-class EngineeredFeaturesTests(unittest.TestCase):
-    def test_frequency_is_fit_only_and_ignores_outcomes(self):
+class FlightFeaturesTests(unittest.TestCase):
+    def test_legacy_frequencies_ignore_outcomes(self):
         train = fixture().iloc[:6].copy()
         features = FlightFeatures(include_engineered=True).fit(train, train.target)
         before = {k: dict(v) for k, v in features.training_frequencies_.items()}
@@ -33,7 +33,7 @@ class EngineeredFeaturesTests(unittest.TestCase):
         alone = features.transform(queries.iloc[[1]])
         pd.testing.assert_frame_equal(alone, values.iloc[[1]])
 
-    def test_cyclic_midnight_leap_year_and_missing_values(self):
+    def test_legacy_cyclic_values_at_midnight_and_leap_year(self):
         frame = fixture().iloc[:4].copy()
         frame["CRSDepTime"] = ["2359", "0001", "2400", ""]
         frame["FlightDate"] = ["2024-02-29"] * 4
@@ -60,7 +60,7 @@ class EngineeredFeaturesTests(unittest.TestCase):
         del features.include_engineered  # Simulate a previously serialized baseline.
         self.assertEqual(len(features.transform(fixture())), 18)
 
-    def test_enriched_model_serving_serialization_and_unknowns(self):
+    def test_baseline_model_serving_serialization_and_unknowns(self):
         import skops.io as sio
         from scripts.app import create_app
 
@@ -68,9 +68,8 @@ class EngineeredFeaturesTests(unittest.TestCase):
         for estimator in ["LinearSVC", "ExtraTreesClassifier", "RandomForestClassifier"]:
             with self.subTest(estimator=estimator):
                 variant = {
-                    "name": "engineered",
+                    "name": "baseline",
                     "estimator": estimator,
-                    "feature_set": "engineered",
                     "C": 0.1,
                     "n_estimators": 3,
                     "n_jobs": 1,
@@ -107,17 +106,11 @@ class EngineeredFeaturesTests(unittest.TestCase):
                 }
                 self.assertEqual(classify_payload(restored, alias_payload), expected)
 
-    def test_missing_numeric_inputs_and_overflow_are_imputable(self):
+    def test_missing_numeric_inputs_are_imputable(self):
         frame = fixture()
-        model = make_pipeline(
-            {"name": "e", "estimator": "LinearSVC", "feature_set": "engineered"}, {}
-        )
+        model = make_pipeline({"name": "baseline", "estimator": "LinearSVC"}, {})
         model.fit(frame[BASE_FEATURES], frame.target)
         query = frame[BASE_FEATURES].iloc[:1].copy()
-        query["Distance"] = "1e308"
-        query["CRSElapsedTime"] = "1e-308"
-        features = model["features"].transform(query)
-        self.assertTrue(np.isnan(features.iloc[0].distance_per_scheduled_minute))
         query["Distance"] = ""
         query["CRSElapsedTime"] = "0"
         query["CRSDepTime"] = ""

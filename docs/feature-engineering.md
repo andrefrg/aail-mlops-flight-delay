@@ -1,78 +1,16 @@
 # Features adicionais e disponibilidade na previsão
 
-## O que está integrado
+## Features usadas no treino
 
-Os CSV originais e os oito inputs da API não mudam. O modelo contém o
-transformador FlightFeatures, que calcula as colunas adicionais em fit/transform.
-Os candidatos com feature_set=engineered ativam 18 colunas adicionais, antes do
-one-hot encoding. Os candidatos anteriores continuam com feature_set=baseline.
+Os candidatos usam oito campos disponíveis antes da partida: FlightDate,
+Reporting_Airline, Origin, Dest, CRSDepTime, CRSArrTime, CRSElapsedTime e Distance.
+O transformador FlightFeatures extrai mês, dia da semana e dia do mês da data,
+converte os horários em horas inteiras e normaliza os campos do voo. Os
+encoders e a imputação aplicáveis são ajustados nas linhas de treino de cada fold.
 
-| Grupo | Features | Hipótese a avaliar nos folds |
-| --- | --- | --- |
-| Interações categóricas | route, airline_origin, origin_departure_hour | Captar diferenças por rota e operações de cada companhia/aeroporto/horário |
-| Hora cíclica | departure_time_sin/cos, arrival_time_sin/cos | Preservar minutos e proximidade entre 23h59 e 00h01 |
-| Calendário | weekday_sin/cos, year_day_sin/cos, is_weekend | Representar periodicidade semanal e anual, incluindo anos bissextos |
-| Escalas e relação | log_distance, log_scheduled_duration, distance_per_scheduled_minute | Expor relações entre distância e duração prevista |
-| Frequência no treino | origin_training_frequency, route_training_frequency, airline_origin_training_frequency | Representar a presença relativa de grupos na amostra de treino |
-
-O rácio distância/duração não mede velocidade real: a duração prevista contém
-outros componentes. As frequências também não medem tráfego da última hora;
-são proporções na amostra de treino, com até 30 mil voos por mês, e não contagens
-operacionais de todos os voos de um aeroporto.
-
-As frequências são aprendidas apenas nas linhas de treino de cada fold, sem usar
-y, ArrDelay ou DepDelay. São guardadas no próprio modelo. transform não altera
-as tabelas com base nos pedidos ou dados de validação. Um grupo desconhecido
-recebe frequência zero e é tratado pelo one-hot com handle_unknown=ignore.
-Não há consulta de eventos, rede ou base de dados durante a previsão.
-
-Valores de distância/duração não positivos ou ausentes continuam em falta e
-recebem imputação aprendida apenas no treino. Horários em falta geram valores
-cíclicos em falta; horários inválidos são rejeitados pelas mesmas regras da API.
-2400 é representado por zero minutos no ciclo horário. O calendário usa FlightDate,
-a data de serviço fornecida; não se infere uma data real de chegada a partir de HHMM.
-
-## Comparação automática sem mudar o protocolo
-
-configs/baseline.json contém os oito candidatos anteriores e três novos pares:
-
-- engineered_linear_svc: mesmo classificador de balanced_linear_svc.
-- engineered_forest_deeper: mesmo classificador de balanced_forest_deeper.
-- engineered_extra_trees: mesmo classificador de balanced_extra_trees.
-
-Só muda a representação das features nesses pares. Mantêm-se as mesmas linhas,
-classes, três folds, intervalo de sete dias e seleção por macro-F1 médio.
-A configuração atual também inclui CatBoost com features enriquecidas e uma
-MLP com features de base. Os 13 candidatos e a referência maioritária totalizam
-42 ajustes de validação, seguidos do ajuste final habitual. A referência fica
-fora da seleção.
-São hipóteses de melhoria; ainda não há resultados reais destas novas features.
-O custo aumenta, sobretudo com as interações categóricas; mantêm-se limites de
-profundidade/folhas e n_jobs=2 nas florestas. Não se convertem os inputs para uma
-matriz one-hot densa.
-
-feature_set é registado nos parâmetros de cada candidato no MLflow, nas linhas
-de validação e nos metadados da seleção/modelo. A configuração completa acompanha
-a execução. As métricas históricas dos oito candidatos sem estas features não
-devem ser apresentadas como resultados desta alteração.
-
-No workflow, a imagem nova executa train.py e faz a preparação/seleção habitual.
-Os Parquet existentes continuam compatíveis: as features adicionais são derivadas
-no modelo e não exigem novas colunas brutas. Localmente, um modelo antigo não é
-reutilizado após esta alteração de código/configuração sem --retrain.
-
-```bash
-# Comparação de desenvolvimento, sem teste final nem publicação no MLflow:
-python experiments/compare_models.py --sample-per-month 30000
-
-# Fluxo principal: executar pela pipeline da equipa após revisão/PR.
-# Não é necessário fazer dvc add/push: os CSV originais não mudaram.
-```
-
-Os novos testes ajustam modelos apenas com dados sintéticos. Os testes existentes
-da API também podem carregar o modelo local já guardado. Não foram
-executados treinos completos, publicados resultados no MLflow, alterados aliases,
-substituídos modelos locais ou feitos commits/pushes.
+O código mantém a leitura de modelos históricos treinados com as 18 colunas
+adicionais. Os novos candidatos usam a preparação original. Os mesmos CSV
+versionados no DVC e os Parquet preparados continuam a servir para o treino.
 
 ## Médias recentes: módulo experimental separado
 
@@ -147,14 +85,13 @@ Um snapshot de outcomes futuros não pode ser usado para inventar essa atualiza�
 python -m pytest tests/test_feature_engineering.py tests/test_model_experiments.py -v
 ```
 
-Os testes cobrem frequências aprendidas só no treino, independência de labels e
-do batch, aeroportos desconhecidos, meia-noite, anos bissextos, valores ausentes,
-serialização skops e o /classify com modelos enriquecidos. O módulo recente tem
+Os testes cobrem valores ausentes, aeroportos desconhecidos, independência do
+batch e serialização skops de modelos com as features originais. Também verificam
+as transformações de rotina necessárias aos modelos históricos. O módulo recente tem
 casos de eventos futuros/recebidos tarde, exclusão do próprio voo, limites de janela,
 histórico vazio/parcial/desatualizado, offsets, duplicados e atrasos inválidos.
 O workflow de CI inclui estes testes; não foram alterados os jobs de deployment.
 
 Referências:
-- https://scikit-learn.org/stable/auto_examples/applications/plot_cyclical_feature_engineering.html
 - https://scikit-learn.org/stable/common_pitfalls.html
 - Enunciado mlops_project_flight.v1.1.pdf, secções 2 e 3.

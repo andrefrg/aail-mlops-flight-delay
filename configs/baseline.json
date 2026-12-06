@@ -94,37 +94,8 @@
       "max_iter": 5000
     },
     {
-      "name": "engineered_linear_svc",
-      "estimator": "LinearSVC",
-      "C": 0.1,
-      "class_weight": "balanced",
-      "max_iter": 5000,
-      "feature_set": "engineered"
-    },
-    {
-      "name": "engineered_forest_deeper",
-      "estimator": "RandomForestClassifier",
-      "n_estimators": 80,
-      "max_depth": 24,
-      "min_samples_leaf": 30,
-      "class_weight": "balanced_subsample",
-      "n_jobs": 2,
-      "feature_set": "engineered"
-    },
-    {
-      "name": "engineered_extra_trees",
-      "estimator": "ExtraTreesClassifier",
-      "n_estimators": 80,
-      "max_depth": 24,
-      "min_samples_leaf": 30,
-      "class_weight": "balanced",
-      "n_jobs": 2,
-      "feature_set": "engineered"
-    },
-    {
-      "name": "engineered_catboost",
+      "name": "baseline_catboost_balanced",
       "estimator": "CatBoostClassifier",
-      "feature_set": "engineered",
       "iterations": 250,
       "depth": 6,
       "learning_rate": 0.1,
@@ -141,41 +112,21 @@
       "class_weight": "balanced"
     },
     {
-      "name": "engineered_hist_gb",
+      "name": "baseline_hist_gb",
       "estimator": "HistGradientBoostingClassifier",
-      "feature_set": "engineered",
       "max_iter": 200,
       "max_depth": 8,
       "learning_rate": 0.1,
       "class_weight": "balanced"
     },
     {
-      "name": "engineered_lightgbm",
+      "name": "baseline_lightgbm_balanced",
       "estimator": "LGBMClassifier",
-      "feature_set": "engineered",
       "n_estimators": 300,
       "num_leaves": 31,
       "learning_rate": 0.05,
       "class_weight": "balanced",
       "n_jobs": 2
-    },
-    {
-      "name": "engineered_logistic_balanced",
-      "estimator": "LogisticRegression",
-      "C": 0.1,
-      "class_weight": "balanced",
-      "max_iter": 500,
-      "feature_set": "engineered"
-    },
-    {
-      "name": "engineered_forest",
-      "estimator": "RandomForestClassifier",
-      "n_estimators": 60,
-      "max_depth": 16,
-      "min_samples_leaf": 30,
-      "class_weight": "balanced_subsample",
-      "n_jobs": 2,
-      "feature_set": "engineered"
     }
   ],
   "model": {
@@ -183,5 +134,4 @@
     "max_iter": 200
   },
   "selection_metric": "mean_validation_macro_f1"
-  
 }

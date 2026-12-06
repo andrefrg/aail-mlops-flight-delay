@@ -8,12 +8,10 @@ A contribuição de dados e modelo cobre:
 4. Folds cronológicos e baseline da aula.
 5. Avaliação e entrega do pipeline guardado como model.
 
-O treino compara 13 candidatos nos mesmos três folds temporais: regressões
-logísticas, Random Forest, Extra Trees, SVM linear, CatBoost e uma MLP treinada
-em PyTorch. Quatro candidatos usam features enriquecidas, calculadas
-no modelo a partir dos mesmos oito inputs. Seleciona
-pelo maior macro-F1 médio de validação e ajusta o vencedor para entrega. O teste
-final não participa na escolha. O pipeline inclui as transformações dos voos.
+O treino compara 12 candidatos nos mesmos três folds temporais. Todos usam a
+preparação dos oito campos originais. Seleciona o candidato com maior macro-F1
+médio de validação e ajusta o vencedor para entrega. O teste final é avaliado
+depois da escolha.
 
 Comandos propostos para acordar com o grupo, a partir da raiz:
 
@@ -28,8 +26,7 @@ ajustes e substitui resultados locais.
 
 - `configs/feature_policy.csv`: justificação dos 109 campos e oito inputs iniciais.
 - `configs/baseline.json`: preparação, amostra, folds, candidatos e conjunto de features.
-- `configs/engineered_features.csv`: definição das 18 features adicionais.
-- `docs/feature-engineering.md`: cálculo automático, casos limite e contexto recente experimental.
+- `docs/feature-engineering.md`: preparação das features originais e contexto recente experimental.
 - `reports/tables/temporal_splits.csv`: cortes e contagens por fold.
 - `data/processed/monthly/month=YYYY-MM/`: partições mensais; os folds são filtros por data.
 - `experiments/README.md`: comparação isolada de modelos na validação temporal.

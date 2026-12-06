@@ -146,7 +146,7 @@ def test_catboost_and_mlp_load_from_registry_alias(tmp_path):
         experiment_id = client.create_experiment("local-validation", artifact_root)
         config = json.loads((ROOT / "configs/baseline.json").read_text())
         variants = {variant["name"]: variant for variant in config["variants"]}
-        for name in ["engineered_catboost", "baseline_torch_mlp"]:
+        for name in ["baseline_catboost_balanced", "baseline_torch_mlp"]:
             candidate = make_pipeline(variants[name], config).fit(frame[BASE_FEATURES], frame.target)
             with mlflow.start_run(experiment_id=experiment_id):
                 info = log_selected_model(mlflow, candidate, ROOT / "src/flight_delay")

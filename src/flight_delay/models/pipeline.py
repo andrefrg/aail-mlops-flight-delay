@@ -20,9 +20,8 @@ CLASSES = ["on_time", "moderate_delay", "severe_delay"]
 
 def make_pipeline(variant, config):
     feature_set = variant.get("feature_set", "baseline")
-    if feature_set not in ["baseline", "engineered"]:
+    if feature_set != "baseline":
         raise ValueError(f"Unsupported feature set: {feature_set}")
-    engineered = feature_set == "engineered"
     if variant["name"] == "majority":
         return Pipeline(
             [
@@ -31,9 +30,9 @@ def make_pipeline(variant, config):
             ]
         )
     estimator = variant.get("estimator", "LogisticRegression")
-    features = FlightFeatures(include_engineered=engineered)
-    categories = categorical_columns(include_engineered=engineered)
-    numerics = numeric_columns(include_engineered=engineered)
+    features = FlightFeatures()
+    categories = categorical_columns()
+    numerics = numeric_columns()
     if estimator == "CatBoostClassifier":
         model = CatBoostClassifier(
             cat_features=categories,
