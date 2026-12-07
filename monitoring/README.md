@@ -133,3 +133,12 @@ curl -G --data-urlencode 'query=flight_http_requests_total' \
 
 Confirma também que os dashboards e utilizadores existentes continuam no
 Grafana.
+
+## Resolução de problemas
+
+Se o Grafana registar `Datasource provisioning error: data source not found`,
+pode existir no volume persistente um datasource antigo chamado `Prometheus`,
+criado sem UID fixo. O provisioning atual usa o mesmo nome com UID
+`flight-prometheus`; `deleteDatasources` remove o datasource antigo antes de
+criar o novo. Isto altera a configuração do datasource no Grafana, não apaga o
+histórico de métricas guardado no volume do Prometheus.
