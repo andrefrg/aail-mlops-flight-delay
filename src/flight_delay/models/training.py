@@ -16,8 +16,9 @@ from sklearn.exceptions import ConvergenceWarning
 
 from flight_delay.data.audit import BASE_FEATURES, sha256
 from flight_delay.data.prepare import ROOT, preparation_signature, write_json
+from flight_delay.features.recent import RECENT_DEPARTURE_MEAN
 from flight_delay.models.evaluation import evaluate, subgroup_table
-from flight_delay.models.pipeline import CLASSES, make_pipeline
+from flight_delay.models.pipeline import CLASSES, make_pipeline, model_input_columns
 
 DATA = ROOT / "data/processed"
 MODELS = ROOT / "models"
@@ -90,10 +91,15 @@ def load_config(config_path):
 
 
 def fit(model, frame):
+    inputs = model_input_columns(model)
+    if RECENT_DEPARTURE_MEAN in inputs and (
+        RECENT_DEPARTURE_MEAN not in frame or not frame[RECENT_DEPARTURE_MEAN].notna().any()
+    ):
+        raise ValueError("The training split needs observed origin_departure_30m_mean_delay values")
     started = time.monotonic()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ConvergenceWarning)
-        model.fit(frame[BASE_FEATURES], frame["target"].astype(str))
+        model.fit(frame[inputs], frame["target"].astype(str))
     iterations = getattr(model[-1], "n_iter_", None)
     return {
         "train_rows": len(frame),
@@ -274,6 +280,7 @@ def evaluate_model(config_path):
                 "note": "This period was already inspected in earlier project experiments; it is not a new unseen test.",
             },
         )
+    model = joblib.load(MODELS / "model.joblib")
     metadata = {
         "name": "model",
         "file": "model.joblib",
@@ -283,10 +290,10 @@ def evaluate_model(config_path):
         "variant": selection["variant"],
         "selection_metric": selection["selection_metric"],
         "C": selection["variant"].get("C"),
-        "max_iter": joblib.load(MODELS / "model.joblib")[-1].get_params().get("max_iter"),
+        "max_iter": model[-1].get_params().get("max_iter"),
         "fit": selection["fit"],
         "trained_before_exclusive": selection["train_end_exclusive"],
-        "raw_features": BASE_FEATURES,
+        "raw_features": model_input_columns(model),
         "classes": CLASSES,
         "sha256": selection["model_sha256"],
         "provenance": selection["provenance"],

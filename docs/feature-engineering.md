@@ -9,40 +9,51 @@ converte os horários em horas inteiras e normaliza os campos do voo. Os
 encoders e a imputação aplicáveis são ajustados nas linhas de treino de cada fold.
 
 O código mantém a leitura de modelos históricos treinados com as 18 colunas
-adicionais. Os novos candidatos usam a preparação original. Os mesmos CSV
+adicionais. Os candidatos configurados usam a preparação original. Os mesmos CSV
 versionados no DVC e os Parquet preparados continuam a servir para o treino.
 
-## Médias recentes: módulo experimental separado
+## Atraso médio das partidas nos últimos 30 minutos
 
-features/recent.py implementa recent_departure_features para janelas de 30 e 60
-minutos por aeroporto. Produz média de DepDelay, fração de atrasos >=15 minutos,
-contagem de atrasos válidos, contagem de eventos e indicador de cobertura por janela.
-O módulo não faz parte dos candidatos configurados, da preparação dos CSV nem
-do /classify atual.
+`origin_departure_30m_mean_delay` é a média de `DepDelay` das partidas do mesmo
+aeroporto nos 30 minutos anteriores à previsão. A função `recent_departure_mean`
+usa o instante em que cada evento ficou disponível e exige cobertura da janela
+completa. Sem cobertura ou partidas observadas, o valor fica em falta.
 
-O enunciado especifica atributos brutos disponíveis antes da partida e labels
-disponibilizadas após cada ronda. Não fornece um feed de partidas recentes nem
-timestamps de publicação de DepDelay. Calcular médias com os resultados completos
-dos CSV e assumir disponibilidade imediata não reproduz esse contrato. O módulo
-não inventa timestamps de disponibilidade nem um atraso de publicação fixo.
+Para um ensaio com uma fonte que indique a disponibilidade dos eventos:
 
-Para o integrar seria necessário acordar o instante da previsão, ter uma fonte
-operacional ou um replay com disponibilidade comprovada, definir a atualização
-do histórico e repetir a avaliação com a mesma política do serviço.
+1. Calcular a média para cada previsão histórica e guardar um Parquet com
+   `row_id` e `origin_departure_30m_mean_delay`. O `row_id` da preparação é o ano
+   multiplicado por 100 milhões mais a posição original da linha no CSV.
+2. Indicar o nome desse Parquet em `recent_departure_context` na configuração de
+   treino, com o ficheiro na pasta dos CSV. A preparação junta a média pelo
+   `row_id` e grava-a nas partições e na amostra mensal. Para versionar pela
+   etapa DVC, acrescentar o Parquet e `src/flight_delay/features/recent.py` às
+   dependências e o parâmetro `recent_departure_context` a `dvc.yaml`.
+3. Usar `"feature_set": "recent_departure_30m"` no candidato a comparar. O
+   `/classify` aceita a média em cada instância quando a fonte já a calculou
+   para esse pedido. O campo é opcional e segue a imputação do modelo quando
+   está em falta.
+
+As configurações atuais continuam a usar as oito features. A leaderboard
+entrega os resultados live horas depois através de `/labels`. Para ativar a
+feature na avaliação e no serviço, é necessário um histórico de partidas
+disponíveis antes de cada previsão e uma fonte equivalente para os pedidos.
 
 Interface do módulo:
 
 ```python
-from flight_delay.features.recent import recent_departure_features
+from flight_delay.features.recent import recent_departure_mean
 
 # events: flight_id, Origin, departed_at, available_at, DepDelay
-# queries: flight_id, Origin, prediction_at
-features = recent_departure_features(
+# queries: row_id, flight_id, Origin, prediction_at
+mean_delay = recent_departure_mean(
     events,
     queries,
     coverage_start="2023-01-01T00:00:00Z",
     observed_through="2023-01-03T00:00:00Z",
 )
+context = queries[["row_id"]].join(mean_delay)
+context.to_parquet("dataset/recent_departures.parquet", index=False)
 ```
 
 flight_id deve identificar o mesmo voo de forma global e consistente nas duas

@@ -1,11 +1,14 @@
 """Optional point-in-time departure context; requires an external event history.
 
-This is not called by the deployed model: BTS requests do not provide this feed.
+BTS requests do not provide this feed.
 Times must have explicit offsets, and snapshot coverage is supplied by its owner.
 """
 
 import numpy as np
 import pandas as pd
+
+
+RECENT_DEPARTURE_MEAN = "origin_departure_30m_mean_delay"
 
 
 def utc_timestamp(value):
@@ -98,3 +101,12 @@ def recent_departure_features(
         for suffix in ["covered", "mean_delay", "delayed_fraction", "valid_count", "event_count"]
     ]
     return pd.DataFrame(records, index=queries.index, columns=columns, dtype=float)
+
+
+def recent_departure_mean(events, queries, *, coverage_start, observed_through):
+    """Mean of the prior 30 minutes at the origin, missing without full coverage."""
+    context = recent_departure_features(
+        events, queries, coverage_start=coverage_start, observed_through=observed_through,
+        windows=(30,),
+    )
+    return context[RECENT_DEPARTURE_MEAN].where(context["origin_departure_30m_covered"].eq(1))

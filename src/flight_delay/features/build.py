@@ -6,6 +6,7 @@ from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted
 
 from flight_delay.data.audit import BASE_FEATURES, numeric, valid_hhmm
+from flight_delay.features.recent import RECENT_DEPARTURE_MEAN
 
 
 LEADERBOARD_INPUT_NAMES = {
@@ -40,15 +41,19 @@ def canonical_inputs(records):
     if missing:
         raise ValueError(f"Missing required fields: {missing}")
     # Selection is explicit, even if a historical row contains ArrDelay or other outcomes.
-    return frame[BASE_FEATURES].copy()
+    columns = BASE_FEATURES + ([RECENT_DEPARTURE_MEAN] if RECENT_DEPARTURE_MEAN in frame else [])
+    return frame[columns].copy()
 
 
 class FlightFeatures(TransformerMixin, BaseEstimator):
     """Prepare the original inputs and support transformers saved by earlier trainings."""
 
-    def __init__(self, include_route=False, include_engineered=False):
+    include_recent_departure = False  # Default for previously saved transformers.
+
+    def __init__(self, include_route=False, include_engineered=False, include_recent_departure=False):
         self.include_route = include_route
         self.include_engineered = include_engineered
+        self.include_recent_departure = include_recent_departure
 
     def fit(self, X, y=None):
         if getattr(self, "include_engineered", False):
@@ -92,6 +97,9 @@ class FlightFeatures(TransformerMixin, BaseEstimator):
         for field in ["CRSElapsedTime", "Distance"]:
             values = numeric(frame[field])
             output[field] = values.where(values.gt(0), np.nan).astype(float)
+        if self.include_recent_departure:
+            recent_delay = frame.reindex(columns=[RECENT_DEPARTURE_MEAN])[RECENT_DEPARTURE_MEAN]
+            output[RECENT_DEPARTURE_MEAN] = numeric(recent_delay).astype(float)
         if self.include_route or getattr(self, "include_engineered", False):
             output["route"] = output["Origin"] + "->" + output["Dest"]
         if getattr(self, "include_engineered", False):
@@ -176,6 +184,7 @@ def serving_frame(records):
     frame = canonical_inputs(records)
     for field in ["FlightDate", "Reporting_Airline", "Origin", "Dest", "CRSDepTime", "CRSArrTime"]:
         frame[field] = frame[field].fillna("").astype(str)
-    for field in ["CRSElapsedTime", "Distance"]:
-        frame[field] = numeric(frame[field]).astype("float64")
+    for field in ("CRSElapsedTime", "Distance", RECENT_DEPARTURE_MEAN):
+        if field in frame:
+            frame[field] = numeric(frame[field]).astype("float64")
     return frame
