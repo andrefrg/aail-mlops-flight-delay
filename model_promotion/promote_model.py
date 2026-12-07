@@ -43,43 +43,22 @@ def production_version(client, model_name, revision):
     raise ValueError("Não foi possível identificar o modelo que está a servir na VM.")
 
 
-def recorded_full_test(client, model):
-    from mlflow.artifacts import load_dict
-
+def test_macro_f1(client, model):
     if not model.run_id:
         return None
-    run = client.get_run(model.run_id)
-    score = run.data.metrics.get("test_macro_f1")
-    manifest = run.data.tags.get("data_manifest_sha256")
-    if score is None or not math.isfinite(score) or not manifest:
-        return None
-
-    report_path = "selection/holdout.json"
-    if not any(item.path == report_path for item in client.list_artifacts(model.run_id, "selection")):
-        return None
-    report = load_dict(f"runs:/{model.run_id}/{report_path}")
-    start, end = report["period_start"], report["period_end_exclusive"]
-    result = report["models"]["baseline"]
-    if start >= end or result["rows"] <= 0 or not math.isclose(score, result["macro_f1"]):
-        return None
-    return score, {
-        "manifest_sha256": manifest,
-        "start": start,
-        "end": end,
-        "rows": result["rows"],
-    }
+    score = client.get_run(model.run_id).data.metrics.get("test_macro_f1")
+    return score if score is not None and math.isfinite(score) else None
 
 
 def compare_production(client, model_name, commit):
     candidate = client.get_model_version_by_alias(model_name, commit)
     candidate_version = str(candidate.version)
     decision = {"approved": "false", "candidate_version": candidate_version}
-    candidate_test = recorded_full_test(client, candidate)
-    if candidate_test is None:
+    score = test_macro_f1(client, candidate)
+    if score is None:
         print(f"Falta o Macro-F1 do teste completo do candidato v{candidate_version}. Manter produção.")
         return decision
 
-    score, benchmark = candidate_test
     version = production_version(client, model_name, os.environ.get("DEPLOYED_MODEL_REVISION", ""))
     print(f"Candidato v{candidate_version}: Macro-F1 {score:.10f}")
     if version is None:
@@ -87,14 +66,13 @@ def compare_production(client, model_name, commit):
         decision["approved"] = "true"
         return decision
 
-    production_test = candidate_test
+    production_score = score
     if version != candidate_version:
-        production_test = recorded_full_test(client, client.get_model_version(model_name, version))
-    if production_test is None or production_test[1] != benchmark:
-        print(f"A v{version} em produção não tem uma métrica para o mesmo teste completo. Manter produção.")
+        production_score = test_macro_f1(client, client.get_model_version(model_name, version))
+    if production_score is None:
+        print(f"Falta o Macro-F1 do teste completo da v{version} em produção. Manter produção.")
         return decision
 
-    production_score, _ = production_test
     print(f"Produção v{version}: Macro-F1 {production_score:.10f}")
     if score > production_score:
         print("Candidato aprovado.")

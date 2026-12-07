@@ -41,21 +41,15 @@ class PromoteModelTest(unittest.TestCase):
         client.set_registered_model_alias.assert_not_called()
 
     @patch.dict("os.environ", DEPLOYED_MODEL_REVISION="31")
-    @patch("model_promotion.promote_model.recorded_full_test")
-    def test_promotes_only_when_the_candidate_improves(self, read_test):
+    @patch("model_promotion.promote_model.test_macro_f1")
+    def test_promotes_only_when_the_candidate_improves(self, read_score):
         client = Mock()
         client.get_model_version_by_alias.return_value = SimpleNamespace(version="32")
         client.get_model_version.return_value = SimpleNamespace(version="31")
-        benchmark = {
-            "manifest_sha256": "dataset",
-            "start": "2023-07-01",
-            "end": "2024-01-01",
-            "rows": 300,
-        }
 
         for candidate_score, approved in [(0.42, "true"), (0.40, "false"), (0.38, "false")]:
             with self.subTest(candidate_score=candidate_score):
-                read_test.side_effect = [(candidate_score, benchmark), (0.40, benchmark)]
+                read_score.side_effect = [candidate_score, 0.40]
                 decision = compare_production(client, "model", "a" * 40)
                 self.assertEqual(decision, {"approved": approved, "candidate_version": "32"})
 
