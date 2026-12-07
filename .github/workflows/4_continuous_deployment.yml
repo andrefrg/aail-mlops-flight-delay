@@ -228,7 +228,7 @@ jobs:
           fi
 
       - name: Arrancar a stack de monitorizacao
-        run: docker-compose --env-file .env.monitoring -f monitoring/docker-compose.yml up -d
+        run: docker-compose --env-file .env.monitoring -f monitoring/docker-compose.yml up -d --force-recreate
 
       - name: Mostrar logs da API se o deploy falhar
         if: failure() && steps.deploy-api.outcome == 'failure'
