@@ -14,29 +14,33 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 from flight_delay.data.prepare import prepare
-from flight_delay.data.audit import sha256
-from flight_delay.models.training import train, evaluate_model
+from flight_delay.data.audit import BASE_FEATURES, sha256
+from flight_delay.models.training import (
+    config_fingerprint,
+    evaluate_model,
+    input_columns,
+    read_config,
+    train,
+    training_paths,
+)
 from flight_delay.models.tracking import log_candidate_runs, log_selected_model
 from flight_delay.models.tracking import tracking_metrics as validation_metrics
 
 
-def recorded_evaluation(config_path):
+def recorded_evaluation(config_path, paths=None):
     """Verify saved artifacts before explicitly publishing a historical training result."""
-    selection = json.loads((ROOT / "models/selection.json").read_text())
-    report = json.loads((ROOT / "reports/generated/baseline/holdout.json").read_text())
-    model_hash = sha256(ROOT / "models/model.joblib")
+    data, models, reports = paths or training_paths(read_config(config_path))
+    selection = json.loads((models / "selection.json").read_text())
+    report = json.loads((reports / "holdout.json").read_text())
+    model_hash = sha256(models / "model.joblib")
     if model_hash != selection["model_sha256"] or model_hash != report["model_sha256"]:
         raise ValueError("Saved model and evaluation do not match; registration cancelled")
     context = selection["execution_context"]
-    if context["config_sha256"] != sha256(config_path):
+    if context["config_sha256"] != config_fingerprint(config_path):
         raise ValueError("Configuration changed; registration cancelled")
-    if context["data_manifest_sha256"] != sha256(ROOT / "data/processed/manifest.json"):
+    if context["data_manifest_sha256"] != sha256(data / "manifest.json"):
         raise ValueError("Data manifest changed; registration cancelled")
     return selection, report["models"]["baseline"]
-
-
-def tracking_metrics(selection, result=None):
-    return validation_metrics(ROOT / "reports/generated/baseline", selection, result)
 
 
 def register_model(mlflow, model_uri, model_name, commit_sha=None):
@@ -56,6 +60,7 @@ def main():
         "--phase", choices=["all", "prepare", "train", "evaluate", "register"], default="all"
     )
     parser.add_argument("--data-dir", type=Path, default=ROOT / "dataset")
+    parser.add_argument("--prepared-dir", type=Path, help="Override the prepared DVC dataset path")
     parser.add_argument("--config", type=Path, default=ROOT / "configs/short.json")
     parser.add_argument("--force-prepare", action="store_true")
     parser.add_argument(
@@ -67,12 +72,21 @@ def main():
         help="Explicitly repeat training and overwrite local model/results",
     )
     args = parser.parse_args()
+    config = read_config(args.config)
+    paths = training_paths(config, args.prepared_dir)
+    data, models, reports = paths
+    extended = input_columns(config) != BASE_FEATURES
+    has_manifest = (data / "manifest.json").is_file()
+    if extended and (args.force_prepare or not has_manifest):
+        parser.error(
+            "Prepare the extended dataset with 'dvc repro --single-item prepare_extended_raw' "
+            "or obtain the published version with 'dvc pull data/processed_extended_raw'."
+        )
     if args.phase in ["all", "prepare"]:
-        output = ROOT / "data/processed"
-        if (output / "manifest.json").exists() and not args.force_prepare:
+        if has_manifest and not args.force_prepare:
             print("Using existing prepared data.", flush=True)
         else:
-            prepare(args.data_dir, output, args.config, force=args.force_prepare)
+            prepare(args.data_dir, data, args.config, force=args.force_prepare)
     if args.phase == "prepare":
         return
 
@@ -84,8 +98,7 @@ def main():
         mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", "http://10.17.0.234:8080"))
         mlflow.set_experiment(os.environ.get("MLFLOW_EXPERIMENT_NAME", "voos-classification"))
 
-    config = json.loads(args.config.read_text())
-    reused = (ROOT / "models/selection.json").exists() and not args.retrain
+    reused = (models / "selection.json").exists() and not args.retrain
     execution_type = (
         "register_existing"
         if args.phase == "register"
@@ -111,7 +124,7 @@ def main():
             )
             mlflow.set_tags({"role": "selection", "execution_type": execution_type})
         if args.phase == "register":
-            selection, result = recorded_evaluation(args.config)
+            selection, result = recorded_evaluation(args.config, paths)
             print("Registering the saved model and recorded evaluation; no retraining.", flush=True)
             if mlflow is not None:
                 mlflow.set_tags(
@@ -121,9 +134,9 @@ def main():
                     }
                 )
         elif args.phase in ["all", "train"]:
-            selection = train(args.config, retrain=args.retrain)
+            selection = train(args.config, retrain=args.retrain, prepared_dir=data)
         else:
-            selection = json.loads((ROOT / "models/selection.json").read_text())
+            selection = json.loads((models / "selection.json").read_text())
         if mlflow is not None:
             mlflow.log_params(
                 {
@@ -148,24 +161,26 @@ def main():
                 }
             )
         if args.phase in ["all", "evaluate"]:
-            evaluated = evaluate_model(args.config)
+            evaluated = evaluate_model(args.config, prepared_dir=data)
             result = evaluated["baseline"]
             print(
                 f"model.joblib: accuracy={result['accuracy']:.6f}; macro-F1={result['macro_f1']:.6f}"
             )
         if mlflow is not None:
             mlflow.log_metrics(
-                tracking_metrics(
-                    selection, result if args.phase in ["all", "evaluate", "register"] else None
+                validation_metrics(
+                    reports, selection,
+                    result if args.phase in ["all", "evaluate", "register"] else None,
                 )
             )
-            reports = ROOT / "reports/generated/baseline"
             log_candidate_runs(mlflow, reports, config, selection, execution_type)
+            if extended:
+                mlflow.log_dict(config, "selection/resolved_config.json")
             for path in [
                 args.config,
-                ROOT / "models/selection.json",
-                ROOT / "models/model_metadata.json",
-                ROOT / "data/processed/manifest.json",
+                models / "selection.json",
+                models / "model_metadata.json",
+                data / "manifest.json",
                 reports / "cross_validation.csv",
                 reports / "validation_details.json",
                 reports / "holdout.json",
@@ -174,9 +189,11 @@ def main():
                 if path.exists():
                     mlflow.log_artifact(str(path), artifact_path="selection")
             model_info = log_selected_model(
-                mlflow, joblib.load(ROOT / "models/model.joblib"), ROOT / "src/flight_delay"
+                mlflow, joblib.load(models / "model.joblib"), ROOT / "src/flight_delay"
             )
             model_name = os.environ.get("MLFLOW_MODEL_NAME", "voos-model")
+            if extended:
+                model_name = os.environ.get("MLFLOW_EXTENDED_RAW_MODEL_NAME", f"{model_name}-extended-raw")
             version = register_model(
                 mlflow, model_info.model_uri, model_name, os.environ.get("COMMIT_SHA")
             )
@@ -185,6 +202,7 @@ def main():
                 "estimator": selection["estimator"],
                 "selected_variant": selection["variant"]["name"],
                 "selection_metric": selection["selection_metric"],
+                "feature_set": selection["feature_set"],
                 "data_manifest_sha256": selection["provenance"]["data_manifest_sha256"],
             }.items():
                 client.set_model_version_tag(model_name, version.version, key, value)
