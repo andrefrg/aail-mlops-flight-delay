@@ -31,7 +31,15 @@ jobs:
         run: |
           staging_job=$(gh api --paginate \
             "repos/$GITHUB_REPOSITORY/actions/runs/$STAGING_RUN_ID/attempts/$STAGING_ATTEMPT/jobs" \
-            --jq '.jobs[] | select(.name == "stage-tests" and .conclusion == "success") | .id')
+            --jq '
+              .jobs[]
+              | select(.name == "stage-tests" and .conclusion == "success")
+              | select(any(.steps[]?;
+                  .name == "Atribuir o alias production ao modelo testado"
+                  and .conclusion == "success"
+                ))
+              | .id
+            ')
           if [[ -n "$staging_job" ]]; then
             echo "promoted=true" >> "$GITHUB_OUTPUT"
           else
@@ -76,9 +84,16 @@ jobs:
       - name: Validar configuração
         shell: bash
         run: |
-          commit_sha=$(cat "$DEPLOY_DIR/source-commit.txt")
+          {
+            read -r commit_sha
+            read -r model_version
+          } < "$DEPLOY_DIR/source-commit.txt"
           if [[ ! "$commit_sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::O artefacto do CS não contém um SHA válido."
+            exit 1
+          fi
+          if [[ ! "$model_version" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::O artefacto do CS não contém uma versão MLflow válida."
             exit 1
           fi
           if [[ "$REGISTRY" != 'ghcr.io' ]]; then
@@ -93,6 +108,7 @@ jobs:
           fi
           repository=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
           echo "COMMIT_SHA=$commit_sha" >> "$GITHUB_ENV"
+          echo "EXPECTED_MODEL_VERSION=$model_version" >> "$GITHUB_ENV"
           echo "PRODUCTION_IMAGE=$REGISTRY/$repository/serving:production" >> "$GITHUB_ENV"
 
       - name: Obter os testes e o script de verificação do commit promovido
@@ -181,7 +197,7 @@ jobs:
           docker run --rm --entrypoint python \
             --mount "type=bind,src=$GITHUB_WORKSPACE/model_promotion/promote_model.py,dst=/app/promote_model.py,readonly" \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
-            -e MLFLOW_MODEL_NAME -e FROM_ALIAS -e TO_ALIAS -e COMMIT_SHA \
+            -e MLFLOW_MODEL_NAME -e FROM_ALIAS -e TO_ALIAS -e COMMIT_SHA -e EXPECTED_MODEL_VERSION \
             "$SERVING_IMAGE_ID" /app/promote_model.py --check-only
 
       - name: Publicar e testar a API de produção
@@ -203,8 +219,9 @@ jobs:
 
           docker run -d --name "$PRODUCTION_CONTAINER" --network monitoring_default -p 9000:8000 \
             --mount type=volume,src=flight-delay-leaderboard,dst=/app/data \
+            --label "org.flight-delay.model-version=$EXPECTED_MODEL_VERSION" \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
-            -e MLFLOW_MODEL_NAME -e "MODEL_ALIAS=$COMMIT_SHA" -e "MODEL_VERSION=$COMMIT_SHA" \
+            -e MLFLOW_MODEL_NAME -e "MLFLOW_MODEL_VERSION=$EXPECTED_MODEL_VERSION" -e "MODEL_VERSION=$COMMIT_SHA" \
             -e MONITORING_ENABLED=true -e MONITORING_DB_PATH=/app/data/monitoring/metrics.sqlite3 \
             "$SERVING_IMAGE_ID"
           python3 -m unittest discover -s tests -p test_e2e.py -v

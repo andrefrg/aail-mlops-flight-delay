@@ -59,6 +59,7 @@ jobs:
       MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PASSWORD }}
       FROM_ALIAS: staging
       TO_ALIAS: production
+      PRODUCTION_CONTAINER: flight-delay-api
       SERVING_CONTAINER: flight-delay-staging-${{ github.run_id }}-${{ github.run_attempt }}
       API_BASE_URL: http://127.0.0.1:9001
     steps:
@@ -139,7 +140,22 @@ jobs:
       - name: Executar testes de staging
         run: python3 -m unittest discover -s tests -p test_e2e.py -v
 
+      - name: Comparar o candidato com o modelo em produção
+        id: comparison
+        shell: bash
+        run: |
+          deployed=$(docker ps --filter "name=^/$PRODUCTION_CONTAINER$" \
+            --format '{{or (.Label "org.flight-delay.model-version") (.Label "org.opencontainers.image.revision") "unknown"}}')
+          docker run --rm --user "$(id -u):$(id -g)" --entrypoint python \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/model_promotion/promote_model.py,dst=/app/promote_model.py,readonly" \
+            --mount "type=bind,src=$GITHUB_OUTPUT,dst=/app/promotion-output" \
+            -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
+            -e MLFLOW_MODEL_NAME -e COMMIT_SHA -e "DEPLOYED_MODEL_REVISION=$deployed" \
+            -e GITHUB_OUTPUT=/app/promotion-output \
+            "$SERVING_IMAGE_ID" /app/promote_model.py --compare
+
       - name: Publicar a imagem testada com a tag production
+        if: steps.comparison.outputs.approved == 'true'
         shell: bash
         run: |
           production_image="$SERVING_REPOSITORY:production"
@@ -147,15 +163,20 @@ jobs:
           docker push "$production_image"
 
       - name: Atribuir o alias production ao modelo testado
+        if: steps.comparison.outputs.approved == 'true'
+        env:
+          EXPECTED_MODEL_VERSION: ${{ steps.comparison.outputs.candidate_version }}
         shell: bash
         run: |
           docker run --rm --entrypoint python \
             --mount "type=bind,src=$GITHUB_WORKSPACE/model_promotion/promote_model.py,dst=/app/promote_model.py,readonly" \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
-            -e MLFLOW_MODEL_NAME -e FROM_ALIAS -e TO_ALIAS -e COMMIT_SHA \
+            -e MLFLOW_MODEL_NAME -e FROM_ALIAS -e TO_ALIAS -e COMMIT_SHA -e EXPECTED_MODEL_VERSION \
             "$SERVING_IMAGE_ID" /app/promote_model.py
+          printf '%s\n' "$COMMIT_SHA" "$EXPECTED_MODEL_VERSION" > "$STAGING_DIR/source-commit.txt"
 
       - name: Publicar o commit para deployment
+        if: steps.comparison.outputs.approved == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: source-commit
