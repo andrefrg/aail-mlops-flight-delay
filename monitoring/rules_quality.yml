@@ -1,0 +1,180 @@
+groups:
+  - name: flight-quality-recording
+    interval: 1m
+    rules:
+      - record: flight:flights_labeled:6h
+        expr: sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total[6h]))
+
+      - record: flight:recall_severe:ratio6h
+        expr: |
+          (
+            sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total{actual="severe_delay",predicted="severe_delay"}[6h]))
+            or
+            0 * sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total[6h]))
+          )
+          /
+          (
+            sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total{actual="severe_delay"}[6h]))
+            or
+            0 * sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total[6h]))
+          )
+          >= 0
+
+      - record: flight:f1:ratio6h
+        expr: |
+          (
+            2 * (
+              sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total{actual="on_time",predicted="on_time"}[6h]))
+              or 0 * sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total[6h]))
+            )
+          )
+          /
+          (
+            (
+              sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total{actual="on_time"}[6h]))
+              or 0 * sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total[6h]))
+            )
+            +
+            (
+              sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total{predicted="on_time"}[6h]))
+              or 0 * sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total[6h]))
+            )
+          )
+          >= 0
+        labels:
+          class: on_time
+
+      - record: flight:f1:ratio6h
+        expr: |
+          (
+            2 * (
+              sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total{actual="moderate_delay",predicted="moderate_delay"}[6h]))
+              or 0 * sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total[6h]))
+            )
+          )
+          /
+          (
+            (
+              sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total{actual="moderate_delay"}[6h]))
+              or 0 * sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total[6h]))
+            )
+            +
+            (
+              sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total{predicted="moderate_delay"}[6h]))
+              or 0 * sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total[6h]))
+            )
+          )
+          >= 0
+        labels:
+          class: moderate_delay
+
+      - record: flight:f1:ratio6h
+        expr: |
+          (
+            2 * (
+              sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total{actual="severe_delay",predicted="severe_delay"}[6h]))
+              or 0 * sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total[6h]))
+            )
+          )
+          /
+          (
+            (
+              sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total{actual="severe_delay"}[6h]))
+              or 0 * sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total[6h]))
+            )
+            +
+            (
+              sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total{predicted="severe_delay"}[6h]))
+              or 0 * sum by (mode, dimension, subgroup) (increase(flight_label_confusion_total[6h]))
+            )
+          )
+          >= 0
+        labels:
+          class: severe_delay
+
+      - record: flight:macro_f1:ratio6h
+        expr: avg by (mode, dimension, subgroup) (flight:f1:ratio6h)
+
+      - record: flight:macro_f1_gap:6h
+        expr: |
+          flight:macro_f1:ratio6h{dimension!="all"}
+          -
+          on (mode) group_left ()
+          flight:macro_f1:ratio6h{dimension="all",subgroup="all"}
+
+      - record: flight:recall_severe_gap:6h
+        expr: |
+          flight:recall_severe:ratio6h{dimension!="all"}
+          -
+          on (mode) group_left ()
+          flight:recall_severe:ratio6h{dimension="all",subgroup="all"}
+
+  - name: flight-quality-alerts
+    interval: 1m
+    rules:
+      - alert: FlightSubgroupDegraded
+        expr: flight:macro_f1_gap:6h{mode="live"} < -0.10 and flight:flights_labeled:6h{mode="live",dimension!="all"} >= 200
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A live subgroup macro-F1 is at least 10 points below global"
+
+      - alert: FlightSubgroupSevereRecallDegraded
+        expr: flight:recall_severe_gap:6h{mode="live"} < -0.15 and flight:flights_labeled:6h{mode="live",dimension!="all"} >= 200
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A live subgroup severe-delay recall is at least 15 points below global"
+
+      - alert: FlightGlobalSevereRecallLow
+        expr: |
+          flight:recall_severe:ratio6h{mode="live",dimension="all",subgroup="all"} < 0.50
+          and flight:flights_labeled:6h{mode="live",dimension="all",subgroup="all"} >= 500
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Global severe-delay recall is below the calibration threshold"
+          # CALIBRATE: replace 0.50 with severe-delay recall from validation.
+
+      - alert: FlightFeatureDriftHigh
+        expr: flight_feature_psi{mode="live"} > 0.25 and flight_feature_window_flights{mode="live"} >= 1000
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Feature drift PSI is critical"
+
+      - alert: FlightFeatureDriftModerate
+        expr: flight_feature_psi{mode="live"} > 0.10 and flight_feature_window_flights{mode="live"} >= 1000
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Feature drift PSI is moderate"
+
+      - alert: FlightUnseenCategories
+        expr: flight_feature_unseen_ratio{mode="live"} > 0.05 and flight_feature_window_flights{mode="live"} >= 500
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5 percent of observed categorical values are unseen"
+
+      - alert: FlightReferenceProfileMissing
+        expr: flight_reference_loaded == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The monitoring reference profile is missing or invalid"
+
+      - alert: FlightLabelsNotMatchingPredictions
+        expr: sum by (mode) (increase(flight_label_batches_total{result=~"unmatched|mismatch"}[24h])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Labels or delayed prediction batches could not be matched"

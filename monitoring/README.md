@@ -142,3 +142,56 @@ criado sem UID fixo. O provisioning atual usa o mesmo nome com UID
 `flight-prometheus`; `deleteDatasources` remove o datasource antigo antes de
 criar o novo. Isto altera a configuração do datasource no Grafana, não apaga o
 histórico de métricas guardado no volume do Prometheus.
+
+## Qualidade do modelo
+
+Ativar `MONITORING_ENABLED=true` agrega previsões por modo, dimensão e subgrupo,
+e bins de drift por hora. Os agregados ficam em
+`/app/data/monitoring/metrics.sqlite3`, com limite configurável
+`MONITORING_MAX_DB_MB` (16 MB por defeito). Os bins antigos são removidos após
+14 dias.
+
+Gerar o perfil:
+
+```bash
+PYTHONPATH=src:. python scripts/build_reference_profile.py \
+  --sample data/processed/monthly_sample.parquet \
+  --config configs/baseline.json \
+  --output data/monitoring/reference.json
+```
+
+O perfil é pequeno e contém apenas quantis, categorias conhecidas/top e
+proporções de referência. Não colocar o perfil na imagem do monitor. No
+workflow de produção o modelo é identificado pelo alias igual ao SHA do commit;
+o passo de deploy tenta descarregar `selection/reference.json` do artefacto
+MLflow dessa run para `/app/data/monitoring/reference.json`. Falha em descarregar
+não derruba API nem monitor: remove uma referência antiga para evitar comparar
+com o modelo errado, e `FlightReferenceProfileMissing` fica visível. Se o
+ficheiro antigo não puder ser removido, o deploy falha em vez de servir com
+referência sabidamente desatualizada.
+Para gerar e anexar um perfil ao modelo que já tem o alias `production`, sem
+retreinar, configura `MLFLOW_TRACKING_URI` e `MLFLOW_MODEL_NAME` para o MLflow
+existente e executa o mesmo comando com `--model-alias production`. O script
+usa o `run_id` do modelo apontado pelo alias e regista `selection/reference.json`
+nesse run. A amostra de treino e a configuração devem corresponder à versão do
+modelo; o perfil aplica o corte de treino final em `holdout_start - gap_days`.
+
+As métricas incluem `flight_feature_psi`, `flight_feature_unseen_ratio`,
+`flight_feature_missing_ratio`, matrizes de confusão e lotes de labels.
+`mode="live"` é usado pelos alertas. Limiares: macro-F1 gap `< -0.10`, recall
+severe gap `< -0.15`, PSI `> 0.25` crítico e `> 0.10` aviso. O recall global
+severe tem placeholder `0.50` marcado `CALIBRATE`; ajustar à validação.
+
+Validar regras locais:
+
+```bash
+docker run --rm --entrypoint /bin/promtool \
+  -v "$PWD/monitoring:/etc/prometheus:ro" \
+  prom/prometheus:v3.16.0 check config /etc/prometheus/prometheus.yml
+docker run --rm --entrypoint /bin/promtool \
+  -v "$PWD/monitoring:/etc/prometheus:ro" \
+  prom/prometheus:v3.16.0 check rules /etc/prometheus/rules.yml
+docker run --rm --entrypoint /bin/promtool \
+  -v "$PWD/monitoring:/etc/prometheus:ro" \
+  prom/prometheus:v3.16.0 check rules /etc/prometheus/rules_quality.yml
+```

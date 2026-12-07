@@ -12,7 +12,7 @@ from flask import Flask, g, jsonify, request
 from werkzeug.exceptions import HTTPException
 from flight_delay.leaderboard import batch_key, store_batch
 from flight_delay.models.inference import prepare_instances
-from flight_delay.monitoring import store as monitoring
+from flight_delay.monitoring import quality, store as monitoring
 
 
 LOGGER = logging.getLogger(__name__)
@@ -158,6 +158,9 @@ def create_app(model=None, max_batch_size=None):
         "MONITORING_DB_PATH", "/app/data/monitoring/metrics.sqlite3"
     )
     app.config["MONITORING_WRITE_OK"] = True
+    app.config["REFERENCE_PROFILE_PATH"] = os.environ.get(
+        "REFERENCE_PROFILE_PATH", "/app/data/monitoring/reference.json"
+    )
 
     @app.before_request
     def _start_timer():
@@ -225,6 +228,7 @@ def create_app(model=None, max_batch_size=None):
             frame = prepare_instances(instances)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+        canonical_frame = frame
 
         try:
             frame = _build_frame(frame, current_model)
@@ -262,6 +266,24 @@ def create_app(model=None, max_batch_size=None):
             except (OSError, sqlite3.Error):
                 LOGGER.exception("Unable to store leaderboard predictions")
 
+        if app.config["MONITORING_ENABLED"]:
+            try:
+                reference = quality.load_reference(app.config["REFERENCE_PROFILE_PATH"])
+                if reference is not None:
+                    quality.record_batch(
+                        app.config["MONITORING_DB_PATH"],
+                        key[0] if key is not None else "unkeyed",
+                        canonical_frame,
+                        classifications,
+                        reference,
+                    )
+                    app.config["MONITORING_WRITE_OK"] = True
+            except (OSError, sqlite3.Error):
+                app.config["MONITORING_WRITE_OK"] = False
+                LOGGER.exception("Unable to persist prediction quality monitoring")
+            except Exception:
+                LOGGER.exception("Prediction quality monitoring failed")
+
         return jsonify({"classifications": classifications})
 
     @app.post("/labels")
@@ -284,7 +306,29 @@ def create_app(model=None, max_batch_size=None):
         ):
             return jsonify({"error": "Expected one outcome object per label."}), 400
 
-        store_batch(app.config["LEADERBOARD_DB_PATH"], key, labels=labels, outcomes=outcomes)
+        try:
+            store_batch(app.config["LEADERBOARD_DB_PATH"], key, labels=labels, outcomes=outcomes)
+        except (OSError, sqlite3.Error):
+            LOGGER.exception("Unable to store leaderboard labels")
+
+        if app.config["MONITORING_ENABLED"]:
+            try:
+                reference = quality.load_reference(app.config["REFERENCE_PROFILE_PATH"])
+                if reference is not None:
+                    quality.process_labels(
+                        app.config["MONITORING_DB_PATH"],
+                        app.config["LEADERBOARD_DB_PATH"],
+                        key[0],
+                        key[1],
+                        labels,
+                        reference,
+                    )
+                    app.config["MONITORING_WRITE_OK"] = True
+            except (OSError, sqlite3.Error):
+                app.config["MONITORING_WRITE_OK"] = False
+                LOGGER.exception("Unable to persist label quality monitoring")
+            except Exception:
+                LOGGER.exception("Label quality monitoring failed")
         return jsonify({"status": "received"})
 
     return app

@@ -22,6 +22,20 @@ def connect(path):
         db.execute("""CREATE TABLE IF NOT EXISTS monitor_http (
             route TEXT, status INTEGER, requests INTEGER, seconds REAL, buckets TEXT,
             PRIMARY KEY (route, status))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS monitor_predictions (
+            mode TEXT, dimension TEXT, subgroup TEXT, predicted TEXT, flights INTEGER,
+            PRIMARY KEY (mode, dimension, subgroup, predicted))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS monitor_confusion (
+            mode TEXT, dimension TEXT, subgroup TEXT, actual TEXT, predicted TEXT, flights INTEGER,
+            PRIMARY KEY (mode, dimension, subgroup, actual, predicted))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS monitor_labeled (
+            mode TEXT, request_id TEXT, PRIMARY KEY (mode, request_id))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS monitor_label_batches (
+            mode TEXT, result TEXT, batches INTEGER,
+            PRIMARY KEY (mode, result))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS monitor_feature_bins (
+            mode TEXT, feature TEXT, hour INTEGER, bin TEXT, flights INTEGER,
+            PRIMARY KEY (mode, feature, hour, bin))""")
         with db:
             yield db
     finally:

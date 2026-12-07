@@ -85,6 +85,15 @@ def main():
         mlflow.set_experiment(os.environ.get("MLFLOW_EXPERIMENT_NAME", "voos-classification"))
 
     config = json.loads(args.config.read_text())
+    reference_profile = ROOT / "data" / "monitoring" / "reference.json"
+    if args.phase != "prepare":
+        from scripts.build_reference_profile import build_profile
+        profile = build_profile(
+            ROOT / "data" / "processed" / "monthly_sample.parquet",
+            args.config,
+        )
+        reference_profile.parent.mkdir(parents=True, exist_ok=True)
+        reference_profile.write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n")
     reused = (ROOT / "models/selection.json").exists() and not args.retrain
     execution_type = (
         "register_existing"
@@ -166,6 +175,7 @@ def main():
                 ROOT / "models/selection.json",
                 ROOT / "models/model_metadata.json",
                 ROOT / "data/processed/manifest.json",
+                reference_profile,
                 reports / "cross_validation.csv",
                 reports / "validation_details.json",
                 reports / "holdout.json",
