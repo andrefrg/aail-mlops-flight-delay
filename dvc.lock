@@ -50,3 +50,45 @@ stages:
       md5: 78a2cdde03d27bab5a22dcf9aebc9896.dir
       size: 183798262
       nfiles: 161
+  prepare_extended_raw:
+    cmd: uv run --frozen python -m flight_delay.data.prepare_extended_raw
+    deps:
+    - path: data/processed
+      hash: md5
+      md5: 78a2cdde03d27bab5a22dcf9aebc9896.dir
+      size: 183798262
+      nfiles: 161
+    - path: dataset/flights_2022.csv
+      hash: md5
+      md5: a2d9b7ebb628898274926bf57543b4b1
+      size: 3034870106
+    - path: dataset/flights_2023.csv
+      hash: md5
+      md5: 726c7125344ef29142b8aac569a29a1a
+      size: 3095432607
+    - path: src/flight_delay/data/audit.py
+      hash: md5
+      md5: 3a14870db7375c11a5f904942f36f8da
+      size: 20113
+    - path: src/flight_delay/data/prepare.py
+      hash: md5
+      md5: 97d7910542cf593cb4a7520844fc089c
+      size: 8900
+    - path: src/flight_delay/data/prepare_extended_raw.py
+      hash: md5
+      md5: a8f89014a3cf492406d3e485a03c8ce6
+      size: 4406
+    - path: src/flight_delay/features/build.py
+      hash: md5
+      md5: 6c3c126a6197968a2ac0c6f57c74e6ec
+      size: 8386
+    - path: uv.lock
+      hash: md5
+      md5: e0ad9f7ae2d14f7e560082fd2c6e5b0d
+      size: 1419564
+    outs:
+    - path: data/processed_extended_raw
+      hash: md5
+      md5: d104322680b4e1b4fbd07f0402a1db32.dir
+      size: 207516613
+      nfiles: 161
