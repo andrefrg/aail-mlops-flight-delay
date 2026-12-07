@@ -77,7 +77,7 @@
     },
     {
       "id": 4,
-      "title": "Erros HTTP por segundo",
+      "title": "Respostas 5xx por segundo",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -92,7 +92,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (status) (rate(flight_http_requests_total{status=~\"4..|5..\"}[5m]))",
+          "expr": "sum by (status) (rate(flight_http_requests_total{status=~\"5..\"}[5m]))",
           "legendFormat": "{{route}} {{status}}"
         }
       ]

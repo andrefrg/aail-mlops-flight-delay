@@ -1,0 +1,64 @@
+groups:
+  - name: flight-monitoring
+    rules:
+      - alert: FlightAPIUnavailable
+        expr: flight_api_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Flight API is unavailable
+          description: The monitor has been unable to reach the flight API.
+
+      - alert: FlightAPIMonitoringWriteFailed
+        expr: flight_api_monitoring_write_ok == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Flight API cannot write monitoring data
+          description: The API reports a failed write to its monitoring SQLite database.
+
+      - alert: FlightMonitorDown
+        expr: up{job="flight-monitor"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Flight monitor is down
+          description: Prometheus cannot scrape the flight monitor.
+
+      - alert: FlightMonitorStale
+        expr: time() - flight_monitor_collection_timestamp_seconds > 120
+        labels:
+          severity: warning
+        annotations:
+          summary: Flight monitor data is stale
+          description: The monitor collection timestamp is more than 120 seconds old.
+
+      - alert: FlightAPIHigh5xxRate
+        expr: |
+          sum(rate(flight_http_requests_total{status=~"5.."}[5m]))
+          /
+          sum(rate(flight_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Flight API 5xx rate is above 5%
+          description: More than 5% of HTTP requests have returned 5xx for five minutes.
+
+      - alert: FlightAPIHighClassifyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (
+              rate(flight_http_request_duration_seconds_bucket{route="/classify"}[5m])
+            )
+          ) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Flight API /classify p95 latency is above 2 seconds
+          description: The /classify p95 latency has exceeded 2 seconds for five minutes.

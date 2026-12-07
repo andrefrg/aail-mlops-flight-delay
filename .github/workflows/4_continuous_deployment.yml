@@ -60,7 +60,7 @@ jobs:
       MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PASSWORD }}
       PRODUCTION_CONTAINER: flight-delay-api
       API_BASE_URL: http://127.0.0.1:9000
-      MONITORING_ENABLED: ${{ vars.MONITORING_ENABLED || 'false' }}
+      MONITORING_ENABLED: ${{ vars.MONITORING_ENABLED || 'true' }}
     steps:
       - name: Preparar o caminho do artefacto
         run: echo "DEPLOY_DIR=$RUNNER_TEMP/flight-production-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
@@ -87,6 +87,10 @@ jobs:
           fi
           : "${MLFLOW_TRACKING_URI:?Configurar MLFLOW_TRACKING_URI}"
           : "${MLFLOW_MODEL_NAME:?Configurar MLFLOW_MODEL_NAME}"
+          if [[ "$MONITORING_ENABLED" != 'true' ]]; then
+            echo "::error::Define a variável de repositório MONITORING_ENABLED como true."
+            exit 1
+          fi
           repository=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
           echo "COMMIT_SHA=$commit_sha" >> "$GITHUB_ENV"
           echo "PRODUCTION_IMAGE=$REGISTRY/$repository/serving:production" >> "$GITHUB_ENV"
@@ -105,8 +109,55 @@ jobs:
           password: ${{ github.token }}
 
       - name: Confirmar margem para monitorizacao antes de alterar o servico
-        if: vars.MONITORING_ENABLED == 'true'
+        if: env.MONITORING_ENABLED == 'true'
         run: bash scripts/check_monitoring_host.sh
+
+      - name: Preparar a rede e os volumes da monitorizacao
+        shell: bash
+        run: |
+          if ! docker network inspect monitoring_default >/dev/null 2>&1; then
+            docker network create monitoring_default
+          fi
+          docker volume create monitoring_prometheus_data >/dev/null
+          docker volume create monitoring_grafana_data >/dev/null
+          docker volume inspect flight-delay-leaderboard >/dev/null
+
+      - name: Criar o env-file temporario da monitorizacao
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        shell: bash
+        run: |
+          umask 077
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          password = os.environ.get("GRAFANA_ADMIN_PASSWORD", "")
+          if not password or "\n" in password or "\r" in password:
+              raise SystemExit("Configura GRAFANA_ADMIN_PASSWORD como secret de uma linha.")
+
+          escaped_password = password.replace("\\", "\\\\").replace("'", "\\'")
+          lines = [
+              "GRAFANA_ADMIN_USER=admin",
+              f"GRAFANA_ADMIN_PASSWORD='{escaped_password}'",
+              "MONITOR_API_VOLUME=flight-delay-leaderboard",
+              "MONITOR_API_HEALTH_URL=http://flight-delay-api:8000/health",
+              "GRAFANA_PORT=3000",
+              "PROMETHEUS_PORT=9090",
+              "MONITOR_PORT=9101",
+              "MONITORING_MAX_DB_MB=16",
+              f"MONITOR_IMAGE_TAG={os.environ['COMMIT_SHA']}",
+          ]
+          with open(".env.monitoring", "w", encoding="utf-8", newline="\n") as env_file:
+              env_file.write("\n".join(lines) + "\n")
+          os.chmod(".env.monitoring", 0o600)
+          PY
+
+      - name: Validar e construir a imagem do monitor
+        shell: bash
+        run: |
+          docker-compose --env-file .env.monitoring -f monitoring/docker-compose.yml config --quiet
+          docker-compose --env-file .env.monitoring -f monitoring/docker-compose.yml build monitor
 
       - name: Descarregar e confirmar a imagem de produção
         shell: bash
@@ -147,11 +198,14 @@ jobs:
             docker rm "$previous_id"
           fi
 
-          docker run -d --name "$PRODUCTION_CONTAINER" -p 9000:8000 \
+          docker run --rm -u root -v flight-delay-leaderboard:/data busybox \
+            sh -c 'mkdir -p /data/monitoring && chown 999:999 /data/monitoring'
+
+          docker run -d --name "$PRODUCTION_CONTAINER" --network monitoring_default -p 9000:8000 \
             --mount type=volume,src=flight-delay-leaderboard,dst=/app/data \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
             -e MLFLOW_MODEL_NAME -e "MODEL_ALIAS=$COMMIT_SHA" -e "MODEL_VERSION=$COMMIT_SHA" \
-            -e MONITORING_ENABLED -e MONITORING_DB_PATH=/app/data/monitoring/metrics.sqlite3 \
+            -e MONITORING_ENABLED=true -e MONITORING_DB_PATH=/app/data/monitoring/metrics.sqlite3 \
             "$SERVING_IMAGE_ID"
           python3 -m unittest discover -s tests -p test_e2e.py -v
           python3 - <<'PY'
@@ -166,12 +220,20 @@ jobs:
           PY
           docker update --restart unless-stopped "$PRODUCTION_CONTAINER"
 
-      - name: Arrancar monitorizacao na mesma VM da API
-        if: vars.MONITORING_ENABLED == 'true'
-        env:
-          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
-        run: docker compose -f compose.monitoring.yml up -d --build
+      - name: Remover o monitor lancado manualmente
+        shell: bash
+        run: |
+          if docker container inspect flight-delay-monitor >/dev/null 2>&1; then
+            docker rm -f flight-delay-monitor
+          fi
+
+      - name: Arrancar a stack de monitorizacao
+        run: docker-compose --env-file .env.monitoring -f monitoring/docker-compose.yml up -d
 
       - name: Mostrar logs da API se o deploy falhar
         if: failure() && steps.deploy-api.outcome == 'failure'
         run: docker logs --tail 100 "$PRODUCTION_CONTAINER" || true
+
+      - name: Remover o env-file temporario
+        if: always()
+        run: rm -f .env.monitoring

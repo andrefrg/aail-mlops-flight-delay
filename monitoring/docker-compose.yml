@@ -1,28 +1,31 @@
-name: flight-monitoring
+version: "3.8"
+
 services:
   monitor:
+    container_name: flight-delay-monitor
+    image: flight-delay-monitor:${MONITOR_IMAGE_TAG:-latest}
     build:
-      context: .
+      context: ..
       dockerfile: deployment/Dockerfile.monitor
     restart: unless-stopped
     mem_limit: 384m
     cpus: 0.5
     environment:
       MONITORING_DB_PATH: /app/data/monitoring/metrics.sqlite3
-      MONITORING_MAX_DB_MB: 16
-      API_HEALTH_URL: ${MONITOR_API_HEALTH_URL:-http://host.docker.internal:9000/health}
-    extra_hosts:
-      - host.docker.internal:host-gateway
-    volumes:
-      - api-data:/app/data
+      MONITORING_MAX_DB_MB: ${MONITORING_MAX_DB_MB:-16}
+      API_HEALTH_URL: ${MONITOR_API_HEALTH_URL:-http://flight-delay-api:8000/health}
     ports:
       - 127.0.0.1:${MONITOR_PORT:-9101}:9101
+    volumes:
+      - api-data:/app/data
     logging:
       driver: json-file
-      options: { max-size: "10m", max-file: "3" }
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   prometheus:
-    image: prom/prometheus:v3.5.0
+    image: prom/prometheus:v3.16.0
     restart: unless-stopped
     mem_limit: 512m
     cpus: 0.5
@@ -32,16 +35,21 @@ services:
       - --storage.tsdb.retention.time=7d
       - --storage.tsdb.retention.size=1GB
     volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./rules.yml:/etc/prometheus/rules.yml:ro
       - prometheus-data:/prometheus
     ports:
       - 127.0.0.1:${PROMETHEUS_PORT:-9090}:9090
+    depends_on:
+      - monitor
     logging:
       driver: json-file
-      options: { max-size: "10m", max-file: "3" }
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   grafana:
-    image: grafana/grafana:12.3.0
+    image: grafana/grafana:13.3.2
     restart: unless-stopped
     mem_limit: 384m
     cpus: 0.5
@@ -54,15 +62,28 @@ services:
       - 127.0.0.1:${GRAFANA_PORT:-3000}:3000
     volumes:
       - grafana-data:/var/lib/grafana
-      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
     logging:
       driver: json-file
-      options: { max-size: "10m", max-file: "3" }
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   api-data:
     external: true
     name: ${MONITOR_API_VOLUME:-flight-delay-leaderboard}
   prometheus-data:
+    external: true
+    name: monitoring_prometheus_data
   grafana-data:
+    external: true
+    name: monitoring_grafana_data
+
+networks:
+  default:
+    external: true
+    name: monitoring_default

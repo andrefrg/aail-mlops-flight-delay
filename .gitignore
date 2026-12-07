@@ -11,6 +11,7 @@ __pycache__/
 # Local secrets
 .env
 .env.*
+api_env_backup.txt
 
 # Local data and generated artifacts
 /data/
