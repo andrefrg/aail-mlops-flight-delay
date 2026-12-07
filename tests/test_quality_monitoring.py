@@ -84,6 +84,34 @@ def test_scalar_vectorized_bins_match(db):
     assert reference.bin_value("Reporting_Airline", "") == "__missing__"
 
 
+def test_numeric_edges_deduplicated_for_low_cardinality_feature():
+    frame = pd.DataFrame({"LowCardinality": [6] * 7})
+    reference = quality.build_reference(
+        frame,
+        numeric=["LowCardinality"],
+        categorical=[],
+        bins=10,
+    )
+
+    edges = reference.numeric["LowCardinality"]["edges"]
+    scalar_bins = [
+        reference.bin_value("LowCardinality", value)
+        for value in frame["LowCardinality"]
+    ]
+    scalar_counts = Counter(scalar_bins)
+    scalar_props = {
+        name: count / len(frame) for name, count in scalar_counts.items()
+    }
+
+    assert edges == [6.0]
+    assert edges == sorted(set(edges))
+    assert scalar_bins == ["b01"] * 7
+    assert max(int(name[1:]) for name in scalar_counts) <= len(edges)
+    assert reference.numeric["LowCardinality"]["reference"] == pytest.approx(
+        scalar_props
+    )
+
+
 def test_record_batch_records_calendar_profile_features(db):
     profile = quality.build_reference(
         pd.DataFrame({"Month": [6], "DayOfWeek": [4]}),

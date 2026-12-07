@@ -132,7 +132,9 @@ def build_reference(frame, numeric, categorical, bins=10, top_k=30):
             edges = []
         else:
             quantiles = np.linspace(0, 1, bins + 1)[1:-1]
-            edges = [float(value) for value in values.quantile(quantiles).to_numpy()]
+            edges = sorted(
+                {float(value) for value in values.quantile(quantiles).to_numpy()}
+            )
         centers = pd.to_numeric(frame[name], errors="coerce").replace([np.inf, -np.inf], np.nan)
         binned = np.full(len(centers), "__missing__", dtype=object)
         finite = centers.notna().to_numpy()

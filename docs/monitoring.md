@@ -41,6 +41,10 @@ As regras gravadas em Prometheus calculam macro-F1 e recall da classe grave em
 janelas móveis de 6 horas. Os gaps comparam companhia ou origem com o global.
 Os limiares 0.10/0.15 são avisos iniciais; o limiar global de recall tem
 `CALIBRATE` no ficheiro de regras. PSI usa 0.10 como aviso e 0.25 como crítico.
+Os alertas `FlightFeatureDriftHigh` e `FlightFeatureDriftModerate` excluem
+`Month` e `DayOfWeek`: as rondas de avaliação podem incluir meses futuros e
+provocar PSI sazonal elevado por desenho. As métricas e os painéis continuam a
+mostrar estas features; só ficam fora dos dois alertas de PSI.
 
 ## Máquinas
 

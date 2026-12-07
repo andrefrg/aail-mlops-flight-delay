@@ -96,6 +96,10 @@ tests:
         values: "0.30x31"
       - series: 'flight_feature_window_flights{mode="live",feature="Distance"}'
         values: "1000x31"
+      - series: 'flight_feature_psi{mode="live",feature="Month"}'
+        values: "0.80x31"
+      - series: 'flight_feature_window_flights{mode="live",feature="Month"}'
+        values: "1000x31"
       - series: 'flight_feature_psi{mode="live",feature="LowSupport"}'
         values: "0.80x31"
       - series: 'flight_feature_window_flights{mode="live",feature="LowSupport"}'

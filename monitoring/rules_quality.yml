@@ -140,7 +140,7 @@ groups:
           # CALIBRATE: replace 0.50 with severe-delay recall from validation.
 
       - alert: FlightFeatureDriftHigh
-        expr: flight_feature_psi{mode="live"} > 0.25 and flight_feature_window_flights{mode="live"} >= 1000
+        expr: flight_feature_psi{mode="live",feature!~"^(Month|DayOfWeek)$"} > 0.25 and flight_feature_window_flights{mode="live",feature!~"^(Month|DayOfWeek)$"} >= 1000
         for: 30m
         labels:
           severity: critical
@@ -148,7 +148,7 @@ groups:
           summary: "Feature drift PSI is critical"
 
       - alert: FlightFeatureDriftModerate
-        expr: flight_feature_psi{mode="live"} > 0.10 and flight_feature_window_flights{mode="live"} >= 1000
+        expr: flight_feature_psi{mode="live",feature!~"^(Month|DayOfWeek)$"} > 0.10 and flight_feature_window_flights{mode="live",feature!~"^(Month|DayOfWeek)$"} >= 1000
         for: 30m
         labels:
           severity: warning
