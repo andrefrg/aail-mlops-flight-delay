@@ -92,9 +92,13 @@ identificam também o SVM linear; ficam vazios quando não se aplicam ao vencedo
 O treino cria uma versão no Registry. Quando o workflow fornece COMMIT_SHA,
 o alias desse commit aponta para a versão escolhida, tal como antes. Os testes
 E2E e a promoção para staging/production continuam no workflow da equipa.
-O script de treino não move staging/production nem escolhe uma versão apenas
-por ser a mais recente. A promoção existente não é uma comparação de métricas
-entre execuções históricas.
+O Continuous Staging usa o `test_macro_f1` já registado no MLflow e só promove
+o candidato se tiver um valor superior no mesmo teste completo. Se faltar uma
+métrica comparável, mantém-se o modelo em produção. O primeiro deploy pode
+avançar com um teste completo registado quando ainda não existe um modelo em
+produção.
+O container de produção carrega a versão numérica do MLflow aprovada na
+comparação.
 
 Random Forest usa a mesma serialização skops que o pipeline atual. A lista de
 tipos permitidos inclui o armazenamento interno das árvores sklearn apenas para

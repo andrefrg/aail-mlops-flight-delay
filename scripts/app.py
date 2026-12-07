@@ -39,13 +39,15 @@ def _configure_logging():
 
 def load_model(model_path=None):
     model_alias = os.environ.get("MODEL_ALIAS")
+    registry_version = os.environ.get("MLFLOW_MODEL_VERSION")
 
-    if model_path is None and model_alias:
+    if model_path is None and (model_alias or registry_version):
         model_name = os.environ.get("MLFLOW_MODEL_NAME")
         if not model_name:
-            raise RuntimeError("MLFLOW_MODEL_NAME is required when MODEL_ALIAS is set.")
+            raise RuntimeError("MLFLOW_MODEL_NAME is required to load a registered model.")
 
-        source = f"models:/{model_name}@{model_alias}"
+        reference = f"/{registry_version}" if registry_version else f"@{model_alias}"
+        source = f"models:/{model_name}{reference}"
         try:
             import mlflow.sklearn
 
