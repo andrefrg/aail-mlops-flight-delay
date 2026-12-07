@@ -236,9 +236,11 @@ def record_batch(path, mode, frame, predictions, reference, now=None):
             value = row.get(name)
             if name in ("Month", "DayOfWeek") and name not in row:
                 flight_date = row.get("FlightDate")
+                if flight_date is None or not str(flight_date).strip():
+                    flight_date = row.get("FL_DATE")
                 try:
                     parsed = datetime.strptime(str(flight_date).strip(), "%Y-%m-%d")
-                    value = parsed.month if name == "Month" else parsed.isoweekday()
+                    value = parsed.month if name == "Month" else parsed.weekday()
                 except (TypeError, ValueError):
                     value = None
             elif name not in row:

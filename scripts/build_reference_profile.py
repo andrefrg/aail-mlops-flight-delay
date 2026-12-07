@@ -29,7 +29,7 @@ def build_profile(sample_path, config_path):
     frame = frame.loc[frame["FlightDate"].lt(cutoff)].copy()
     dates = pd.to_datetime(frame["FlightDate"], format="%Y-%m-%d", errors="coerce")
     frame["Month"] = dates.dt.month
-    frame["DayOfWeek"] = dates.dt.dayofweek + 1
+    frame["DayOfWeek"] = dates.dt.dayofweek
     numeric = NUMERIC + [
         name for name in ("Month", "DayOfWeek") if name in frame
     ]

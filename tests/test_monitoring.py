@@ -5,6 +5,8 @@ import io
 import json
 import sqlite3
 import sys
+from pathlib import Path
+import pandas as pd
 from unittest.mock import patch
 from types import SimpleNamespace
 
@@ -16,6 +18,7 @@ from flight_delay.leaderboard import store_batch
 from scripts.app import create_app
 from scripts.monitor import create_monitor
 from scripts import download_reference_profile
+from scripts.build_reference_profile import build_profile
 from tests.test_api import FakeModel, flight
 
 
@@ -143,6 +146,50 @@ def test_quality_hooks_preserve_http_response(
     expected = request_result(False, "baseline")
     actual = request_result(True, "monitored")
     assert actual == expected
+
+
+def test_classify_records_every_profile_feature(tmp_path, monkeypatch):
+    sample = tmp_path / "training.parquet"
+    pd.DataFrame(
+        {
+            "FlightDate": ["2022-01-03", "2022-06-15", "2023-06-20"],
+            "Distance": [100, 500, 1000],
+            "CRSDepTime": [800, 900, 1000],
+            "CRSArrTime": [1100, 1200, 1300],
+            "CRSElapsedTime": [120, 180, 240],
+            "Reporting_Airline": ["AA", "DL", "UA"],
+            "Origin": ["JFK", "LAX", "SFO"],
+            "Dest": ["LAX", "SFO", "JFK"],
+        }
+    ).to_parquet(sample)
+    profile = build_profile(
+        sample,
+        Path(__file__).resolve().parents[1] / "configs" / "baseline.json",
+    )
+    profile_path = tmp_path / "reference.json"
+    profile_path.write_text(json.dumps(profile), encoding="utf-8")
+    metrics_path = str(tmp_path / "metrics.sqlite3")
+
+    monkeypatch.setenv("MONITORING_ENABLED", "true")
+    monkeypatch.setenv("MONITORING_DB_PATH", metrics_path)
+    monkeypatch.setenv("REFERENCE_PROFILE_PATH", str(profile_path))
+    monkeypatch.setenv("LEADERBOARD_DB_PATH", str(tmp_path / "leaderboard.sqlite3"))
+
+    response = create_app(model=FakeModel()).test_client().post(
+        "/classify",
+        json={"instances": [flight()]},
+    )
+
+    assert response.status_code == 200
+    with sqlite3.connect(metrics_path) as connection:
+        recorded = {
+            row[0]
+            for row in connection.execute(
+                "SELECT DISTINCT feature FROM monitor_feature_bins"
+            )
+        }
+    expected = set(profile["numeric"]) | set(profile["categorical"])
+    assert recorded == expected
 
 
 def test_missing_mlflow_profile_clears_stale_profile_and_continues(

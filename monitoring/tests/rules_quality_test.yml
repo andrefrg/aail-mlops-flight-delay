@@ -1,0 +1,138 @@
+rule_files:
+  - /etc/prometheus/rules_quality.yml
+
+evaluation_interval: 1m
+group_eval_order:
+  - flight-quality-recording
+  - flight-quality-alerts
+
+tests:
+  - name: severe class never predicted and absent class handling
+    interval: 1m
+    input_series:
+      - series: 'flight_label_confusion_total{mode="live",dimension="airline",subgroup="miss-severe",actual="on_time",predicted="on_time"}'
+        values: "0+10x360"
+      - series: 'flight_label_confusion_total{mode="live",dimension="airline",subgroup="miss-severe",actual="severe_delay",predicted="on_time"}'
+        values: "0+10x360"
+      - series: 'flight_label_confusion_total{mode="live",dimension="airline",subgroup="no-moderate",actual="on_time",predicted="on_time"}'
+        values: "0+10x360"
+      - series: 'flight_label_confusion_total{mode="live",dimension="airline",subgroup="no-moderate",actual="severe_delay",predicted="severe_delay"}'
+        values: "0+10x360"
+    promql_expr_test:
+      - expr: 'flight:f1:ratio6h{mode="live",dimension="airline",subgroup="miss-severe",class="severe_delay"}'
+        eval_time: 6h
+        exp_samples:
+          - labels: 'flight:f1:ratio6h{class="severe_delay",dimension="airline",mode="live",subgroup="miss-severe"}'
+            value: 0
+      - expr: 'flight:macro_f1:ratio6h{mode="live",dimension="airline",subgroup="miss-severe"}'
+        eval_time: 6h
+        exp_samples:
+          - labels: 'flight:macro_f1:ratio6h{dimension="airline",mode="live",subgroup="miss-severe"}'
+            value: 0.3333333333333333
+      - expr: |
+          flight:macro_f1:ratio6h{mode="live",dimension="airline",subgroup="miss-severe"}
+          <
+          on (mode, dimension, subgroup)
+          flight:f1:ratio6h{mode="live",dimension="airline",subgroup="miss-severe",class="on_time"}
+        eval_time: 6h
+        exp_samples:
+          - labels: 'flight:macro_f1:ratio6h{dimension="airline",mode="live",subgroup="miss-severe"}'
+            value: 0.3333333333333333
+      - expr: 'flight:macro_f1:ratio6h{mode="live",dimension="airline",subgroup="no-moderate"}'
+        eval_time: 6h
+        exp_samples:
+          - labels: 'flight:macro_f1:ratio6h{dimension="airline",mode="live",subgroup="no-moderate"}'
+            value: 1
+
+  - name: subgroup degradation respects labeled support
+    interval: 1m
+    input_series:
+      - series: 'flight_label_confusion_total{mode="live",dimension="all",subgroup="all",actual="on_time",predicted="on_time"}'
+        values: "0+10x375"
+      - series: 'flight_label_confusion_total{mode="live",dimension="all",subgroup="all",actual="moderate_delay",predicted="moderate_delay"}'
+        values: "0+10x375"
+      - series: 'flight_label_confusion_total{mode="live",dimension="all",subgroup="all",actual="severe_delay",predicted="severe_delay"}'
+        values: "0+10x375"
+      - series: 'flight_label_confusion_total{mode="live",dimension="airline",subgroup="degraded-supported",actual="on_time",predicted="on_time"}'
+        values: "0+10x375"
+      - series: 'flight_label_confusion_total{mode="live",dimension="airline",subgroup="degraded-supported",actual="severe_delay",predicted="on_time"}'
+        values: "0+10x375"
+      - series: 'flight_label_confusion_total{mode="live",dimension="airline",subgroup="degraded-low-support",actual="on_time",predicted="on_time"}'
+        values: "0+1x99 99x276"
+      - series: 'flight_label_confusion_total{mode="live",dimension="airline",subgroup="degraded-low-support",actual="severe_delay",predicted="on_time"}'
+        values: "0+1x99 99x276"
+    promql_expr_test:
+      - expr: 'flight:macro_f1_gap:6h{mode="live",dimension="airline",subgroup="degraded-supported"}'
+        eval_time: 6h15m
+        exp_samples:
+          - labels: 'flight:macro_f1_gap:6h{dimension="airline",mode="live",subgroup="degraded-supported"}'
+            value: -0.6666666666666667
+    alert_rule_test:
+      - eval_time: 6h15m
+        alertname: FlightSubgroupDegraded
+        exp_alerts:
+          - exp_labels:
+              mode: live
+              dimension: airline
+              subgroup: degraded-supported
+              severity: warning
+            exp_annotations:
+              summary: "A live subgroup macro-F1 is at least 10 points below global"
+      - eval_time: 6h15m
+        alertname: FlightSubgroupSevereRecallDegraded
+        exp_alerts:
+          - exp_labels:
+              mode: live
+              dimension: airline
+              subgroup: degraded-supported
+              severity: warning
+            exp_annotations:
+              summary: "A live subgroup severe-delay recall is at least 15 points below global"
+
+  - name: feature drift and unseen support thresholds
+    interval: 1m
+    input_series:
+      - series: 'flight_feature_psi{mode="live",feature="Distance"}'
+        values: "0.30x31"
+      - series: 'flight_feature_window_flights{mode="live",feature="Distance"}'
+        values: "1000x31"
+      - series: 'flight_feature_psi{mode="live",feature="LowSupport"}'
+        values: "0.80x31"
+      - series: 'flight_feature_window_flights{mode="live",feature="LowSupport"}'
+        values: "999x31"
+      - series: 'flight_feature_unseen_ratio{mode="live",feature="Origin"}'
+        values: "0.10x31"
+      - series: 'flight_feature_window_flights{mode="live",feature="Origin"}'
+        values: "600x31"
+      - series: 'flight_feature_unseen_ratio{mode="live",feature="LowSupportOrigin"}'
+        values: "0.10x31"
+      - series: 'flight_feature_window_flights{mode="live",feature="LowSupportOrigin"}'
+        values: "499x31"
+    alert_rule_test:
+      - eval_time: 31m
+        alertname: FlightFeatureDriftHigh
+        exp_alerts:
+          - exp_labels:
+              mode: live
+              feature: Distance
+              severity: critical
+            exp_annotations:
+              summary: "Feature drift PSI is critical"
+      - eval_time: 31m
+        alertname: FlightFeatureDriftModerate
+        exp_alerts:
+          - exp_labels:
+              mode: live
+              feature: Distance
+              severity: warning
+            exp_annotations:
+              summary: "Feature drift PSI is moderate"
+      - eval_time: 31m
+        alertname: FlightUnseenCategories
+        exp_alerts:
+          - exp_labels:
+              mode: live
+              feature: Origin
+              severity: warning
+            exp_annotations:
+              summary: "More than 5 percent of observed categorical values are unseen"

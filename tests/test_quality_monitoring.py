@@ -1,4 +1,7 @@
+from bisect import bisect_right
+from collections import Counter
 import json
+import math
 import multiprocessing
 import sqlite3
 import threading
@@ -26,6 +29,8 @@ def reference_frame():
 
 def test_scalar_vectorized_bins_match(db):
     frame = reference_frame()
+    frame.loc[len(frame)] = [float("nan"), "", ""]
+    frame.loc[len(frame)] = ["not numeric", "AA", "JFK"]
     reference = quality.build_reference(
         frame,
         numeric=["Distance"],
@@ -33,12 +38,76 @@ def test_scalar_vectorized_bins_match(db):
         bins=10,
         top_k=3,
     )
-    for value in [None, float("nan"), "abc", 100, 550, 1000]:
-        assert reference.bin_value("Distance", value) == reference.bin_value("Distance", value)
+    edges = reference.numeric["Distance"]["edges"]
+    scalar_bins = []
+    for value in frame["Distance"]:
+        try:
+            number = float(value)
+            expected = (
+                "__missing__"
+                if not math.isfinite(number)
+                else f"b{bisect_right(edges, number):02d}"
+            )
+        except (TypeError, ValueError, OverflowError):
+            expected = "__missing__"
+        assert reference.bin_value("Distance", value) == expected
+        scalar_bins.append(expected)
+    scalar_counts = Counter(scalar_bins)
+    expected_props = {name: count / len(frame) for name, count in scalar_counts.items()}
+    assert reference.numeric["Distance"]["reference"] == pytest.approx(expected_props)
+
+    categorical_bins = [
+        reference.bin_value("Reporting_Airline", value)
+        for value in frame["Reporting_Airline"]
+    ]
+    categorical_counts = Counter(categorical_bins)
+    expected_categorical_props = {
+        name: count / len(frame) for name, count in categorical_counts.items()
+    }
+    assert reference.categorical["Reporting_Airline"]["reference"] == pytest.approx(
+        expected_categorical_props
+    )
+
+    month_reference = quality.build_reference(
+        pd.DataFrame({"Month": [6]}),
+        numeric=["Month"],
+        categorical=[],
+        bins=10,
+    )
+    month_edges = month_reference.numeric["Month"]["edges"]
+    expected_june_bin = f"b{bisect_right(month_edges, 6):02d}"
+    assert month_reference.bin_value("Month", 6) == expected_june_bin
+
     assert reference.bin_value("Reporting_Airline", "B6") == "other"
     assert reference.bin_value("Reporting_Airline", "ZZZ") == "__unseen__"
     assert reference.bin_value("Reporting_Airline", None) == "__missing__"
     assert reference.bin_value("Reporting_Airline", "") == "__missing__"
+
+
+def test_record_batch_records_calendar_profile_features(db):
+    profile = quality.build_reference(
+        pd.DataFrame({"Month": [6], "DayOfWeek": [4]}),
+        numeric=["Month", "DayOfWeek"],
+        categorical=[],
+    )
+    quality.record_batch(
+        db,
+        "live",
+        [{"FlightDate": "2023-06-22"}],
+        ["on_time"],
+        profile,
+        now=100000,
+    )
+    with sqlite3.connect(db) as connection:
+        rows = dict(
+            connection.execute(
+                "SELECT feature,bin FROM monitor_feature_bins ORDER BY feature"
+            ).fetchall()
+        )
+    for feature, value in (("Month", 6), ("DayOfWeek", 3)):
+        edges = profile.numeric[feature]["edges"]
+        expected = f"b{bisect_right(edges, value):02d}"
+        assert rows[feature] == expected
 
 
 def test_psi_low_and_high(db):
