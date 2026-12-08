@@ -36,7 +36,7 @@ tests:
           flight:f1:ratio6h{mode="live",dimension="airline",subgroup="miss-severe",class="on_time"}
         eval_time: 6h
         exp_samples:
-          - labels: 'flight:macro_f1:ratio6h{dimension="airline",mode="live",subgroup="miss-severe"}'
+          - labels: '{dimension="airline",mode="live",subgroup="miss-severe"}'
             value: 0.3333333333333333
       - expr: 'flight:macro_f1:ratio6h{mode="live",dimension="airline",subgroup="no-moderate"}'
         eval_time: 6h
