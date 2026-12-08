@@ -21,21 +21,15 @@ VALIDATION_METRICS = [
 
 def log_selected_model(mlflow, model, code_path):
     estimator = type(model[-1]).__name__
-    feature_transformer = type(model.named_steps["features"]).__name__
-    trusted_types = [f"flight_delay.features.build.{feature_transformer}", "numpy.dtype"]
+    trusted_types = ["flight_delay.features.build.FlightFeatures", "numpy.dtype"]
     runtime_packages = ["mlflow", "numpy", "pandas", "scipy", "scikit-learn", "skops"]
     if estimator in ["RandomForestClassifier", "ExtraTreesClassifier"]:
         trusted_types.append("sklearn.tree._tree.Tree")
     elif estimator == "CatBoostClassifier":
         trusted_types.append("flight_delay.models.catboost.CatBoostClassifier")
         runtime_packages.append("catboost")
-    elif estimator in ("TorchMLPClassifier", "TorchAutoencoderClassifier"):
-        trusted_types.append(f"flight_delay.models.mlp.{estimator}")
-    elif estimator == "LGBMClassifier":
-        trusted_types.extend(
-            ["lightgbm.sklearn.LGBMClassifier", "lightgbm.basic.Booster", "collections.OrderedDict"]
-        )
-        runtime_packages.append("lightgbm")
+    elif estimator == "TorchMLPClassifier":
+        trusted_types.append("flight_delay.models.mlp.TorchMLPClassifier")
     return mlflow.sklearn.log_model(
         sk_model=model,
         name="model",

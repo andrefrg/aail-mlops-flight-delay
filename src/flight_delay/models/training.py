@@ -8,7 +8,6 @@ from pathlib import Path
 import subprocess
 import time
 import warnings
-from typing import NamedTuple
 
 import joblib
 import numpy as np
@@ -17,58 +16,12 @@ from sklearn.exceptions import ConvergenceWarning
 
 from flight_delay.data.audit import BASE_FEATURES, sha256
 from flight_delay.data.prepare import ROOT, preparation_signature, write_json
-from flight_delay.features.build import ADDITIONAL_RAW_FEATURES
 from flight_delay.models.evaluation import evaluate, subgroup_table
 from flight_delay.models.pipeline import CLASSES, make_pipeline
 
 DATA = ROOT / "data/processed"
 MODELS = ROOT / "models"
 REPORTS = ROOT / "reports/generated/baseline"
-
-
-class TrainingPaths(NamedTuple):
-    data: Path
-    models: Path
-    reports: Path
-
-
-def input_columns(config):
-    if any(v.get("feature_set") == "extended_raw" for v in config["variants"]):
-        return [*BASE_FEATURES, *ADDITIONAL_RAW_FEATURES]
-    return BASE_FEATURES
-
-
-def training_paths(config, prepared_dir=None):
-    if input_columns(config) != BASE_FEATURES:
-        return TrainingPaths(
-            prepared_dir or ROOT / "data/processed_extended_raw",
-            MODELS / "extended_raw",
-            REPORTS.with_name("extended_raw"),
-        )
-    return TrainingPaths(prepared_dir or DATA, MODELS, REPORTS)
-
-
-def read_config(config_path):
-    path = Path(config_path)
-    config = json.loads(path.read_text(encoding="utf-8"))
-    if "base_config" not in config:
-        return config
-    base = json.loads(path.with_name(config["base_config"]).read_text(encoding="utf-8"))
-    base["variants"] = [
-        {**variant, "feature_set": config["feature_set"]}
-        for variant in [*base["variants"], *config["additional_variants"]]
-    ]
-    return base
-
-
-def config_fingerprint(config_path):
-    path = Path(config_path)
-    fingerprint = sha256(path)
-    config = json.loads(path.read_text(encoding="utf-8"))
-    if "base_config" in config:
-        base = sha256(path.with_name(config["base_config"]))
-        return hashlib.sha256(f"{fingerprint}:{base}".encode()).hexdigest()
-    return fingerprint
 
 
 def code_fingerprint():
@@ -81,7 +34,7 @@ def code_fingerprint():
     return digest.hexdigest()
 
 
-def provenance(config_path, variants, data):
+def provenance(config_path, variants):
     def git(*args):
         try:
             return subprocess.check_output(
@@ -94,23 +47,21 @@ def provenance(config_path, variants, data):
     estimators = {variant.get("estimator") for variant in variants}
     if "CatBoostClassifier" in estimators:
         packages.append("catboost")
-    if estimators.intersection({"TorchMLPClassifier", "TorchAutoencoderClassifier"}):
+    if "TorchMLPClassifier" in estimators:
         packages.append("torch")
-    if "LGBMClassifier" in estimators:
-        packages.append("lightgbm")
     return {
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "git_commit": git("rev-parse", "HEAD"),
         "git_dirty": git("status", "--porcelain") != "",
         "code_sha256": code_fingerprint(),
-        "config_sha256": config_fingerprint(config_path),
-        "data_manifest_sha256": sha256(data / "manifest.json"),
+        "config_sha256": sha256(config_path),
+        "data_manifest_sha256": sha256(DATA / "manifest.json"),
         "versions": {name: version(name) for name in packages},
     }
 
 
-def load_config(config_path, prepared_dir=None):
-    config = read_config(config_path)
+def load_config(config_path):
+    config = json.loads(Path(config_path).read_text())
     if config["features"] != BASE_FEATURES:
         raise ValueError("Feature configuration does not match the implemented allowlist")
     if config.get("selection_metric", "mean_validation_accuracy") not in [
@@ -123,17 +74,13 @@ def load_config(config_path, prepared_dir=None):
         raise ValueError("Candidate names must be unique and exclude the majority reference")
     for variant in config["variants"]:
         make_pipeline(variant, config)
-    data = training_paths(config, prepared_dir).data
-    manifest = json.loads((data / "manifest.json").read_text())
-    if input_columns(config) != BASE_FEATURES:
-        if manifest.get("additional_raw_features") != ADDITIONAL_RAW_FEATURES:
-            raise ValueError("Use the dataset produced by the prepare_extended_raw stage")
+    manifest = json.loads((DATA / "manifest.json").read_text())
     expected = (
         preparation_signature(config)
         if "preparation_config_sha256" in manifest
         else sha256(config_path)
     )
-    actual = manifest.get("preparation_config_sha256") or manifest["config_sha256"]
+    actual = manifest.get("preparation_config_sha256", manifest["config_sha256"])
     if actual != expected:
         raise ValueError("Preparation settings changed; rebuild the prepared data")
     for fold in config["folds"]:
@@ -142,11 +89,11 @@ def load_config(config_path, prepared_dir=None):
     return config
 
 
-def fit(model, frame, feature_columns=BASE_FEATURES):
+def fit(model, frame):
     started = time.monotonic()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ConvergenceWarning)
-        model.fit(frame[feature_columns], frame["target"].astype(str))
+        model.fit(frame[BASE_FEATURES], frame["target"].astype(str))
     iterations = getattr(model[-1], "n_iter_", None)
     return {
         "train_rows": len(frame),
@@ -182,28 +129,23 @@ def choose_variant(results, variants, metric="accuracy", expected_folds=None):
     return selected, means.to_dict()
 
 
-def execution_context(config_path, data=None):
-    if data is None:
-        data = training_paths(read_config(config_path)).data
+def execution_context(config_path):
     return {
         "code_sha256": code_fingerprint(),
-        "config_sha256": config_fingerprint(config_path),
-        "data_manifest_sha256": sha256(data / "manifest.json"),
+        "config_sha256": sha256(config_path),
+        "data_manifest_sha256": sha256(DATA / "manifest.json"),
     }
 
 
-def train(config_path, retrain=False, *, prepared_dir=None):
-    config = load_config(config_path, prepared_dir)
-    data, models_dir, reports = training_paths(config, prepared_dir)
-    feature_columns = input_columns(config)
-    context = execution_context(config_path, data)
-    selection_path = models_dir / "selection.json"
+def train(config_path, retrain=False):
+    config = load_config(config_path)
+    selection_path = MODELS / "selection.json"
     if selection_path.exists() and not retrain:
         previous = json.loads(selection_path.read_text())
         if (
-            previous.get("execution_context") == context
-            and (models_dir / "model.joblib").exists()
-            and previous["model_sha256"] == sha256(models_dir / "model.joblib")
+            previous.get("execution_context") == execution_context(config_path)
+            and (MODELS / "model.joblib").exists()
+            and previous["model_sha256"] == sha256(MODELS / "model.joblib")
         ):
             print(
                 "Using the existing verified model; --retrain explicitly repeats training.",
@@ -214,16 +156,16 @@ def train(config_path, retrain=False, *, prepared_dir=None):
             "Code/configuration/data changed. Review the protocol and use --retrain to create a new recorded run."
         )
     if retrain:
-        (reports / "holdout.json").unlink(missing_ok=True)
-        (reports / "holdout_subgroups.csv").unlink(missing_ok=True)
-    sample = pd.read_parquet(data / "monthly_sample.parquet")
+        (REPORTS / "holdout.json").unlink(missing_ok=True)
+        (REPORTS / "holdout_subgroups.csv").unlink(missing_ok=True)
+    sample = pd.read_parquet(DATA / "monthly_sample.parquet")
     sample = sample.loc[sample["FlightDate"].lt(config["holdout_start"])].copy()
     variants = [{"name": "majority"}] + config["variants"]
-    reports.mkdir(parents=True, exist_ok=True)
-    models_dir.mkdir(parents=True, exist_ok=True)
+    REPORTS.mkdir(parents=True, exist_ok=True)
+    MODELS.mkdir(exist_ok=True)
     result_rows = []
     validation_details = {}
-    origin = provenance(config_path, variants, data)
+    origin = provenance(config_path, variants)
     for fold in config["folds"]:
         training, train_end = before(sample, fold["validation_start"], config["gap_days"])
         if training.empty:
@@ -232,12 +174,9 @@ def train(config_path, retrain=False, *, prepared_dir=None):
         for variant in variants:
             name = variant["name"]
             models[name] = make_pipeline(variant, config)
-            information[name] = fit(models[name], training, feature_columns)
+            information[name] = fit(models[name], training)
             print(f"Fit {fold['name']} / {name}: {len(training):,} sampled rows", flush=True)
-        evaluated, _ = evaluate(
-            models, data, fold["validation_start"], fold["validation_end"],
-            feature_columns=feature_columns,
-        )
+        evaluated, _ = evaluate(models, DATA, fold["validation_start"], fold["validation_end"])
         validation_details[fold["name"]] = {
             "train_end_exclusive": train_end,
             "train_rows_sha256": hashlib.sha256(training.row_id.to_numpy().tobytes()).hexdigest(),
@@ -273,15 +212,15 @@ def train(config_path, retrain=False, *, prepared_dir=None):
     selection_metric = config.get("selection_metric", "mean_validation_accuracy")
     metric = selection_metric.removeprefix("mean_validation_")
     variant, scores = choose_variant(results, config["variants"], metric, len(config["folds"]))
-    write_json(reports / "validation_details.json", validation_details)
+    write_json(REPORTS / "validation_details.json", validation_details)
     training, cutoff = before(sample, config["holdout_start"], config["gap_days"])
     model = make_pipeline(variant, config)
-    fit_info = fit(model, training, feature_columns)
+    fit_info = fit(model, training)
     majority = make_pipeline({"name": "majority"}, config)
     fit(majority, training)
-    joblib.dump(model, models_dir / "model.joblib", compress=3)
-    joblib.dump(majority, models_dir / "majority.joblib", compress=3)
-    results.to_csv(reports / "cross_validation.csv", index=False)
+    joblib.dump(model, MODELS / "model.joblib", compress=3)
+    joblib.dump(majority, MODELS / "majority.joblib", compress=3)
+    results.to_csv(REPORTS / "cross_validation.csv", index=False)
     selection = {
         "variant": variant,
         "estimator": type(model[-1]).__name__,
@@ -291,28 +230,25 @@ def train(config_path, retrain=False, *, prepared_dir=None):
         "fit": fit_info,
         "train_end_exclusive": cutoff,
         "provenance": origin,
-        "execution_context": context,
-        "model_sha256": sha256(models_dir / "model.joblib"),
+        "execution_context": execution_context(config_path),
+        "model_sha256": sha256(MODELS / "model.joblib"),
     }
     write_json(selection_path, selection)
     print(
-        f"Selected {variant['name']} by {selection_metric}; exported {models_dir / 'model.joblib'}",
+        f"Selected {variant['name']} by {selection_metric}; exported models/model.joblib",
         flush=True,
     )
     return selection
 
 
-def evaluate_model(config_path, *, prepared_dir=None):
-    config = load_config(config_path, prepared_dir)
-    paths = training_paths(config, prepared_dir)
-    data, models_dir, reports = paths
-    feature_columns = input_columns(config)
-    selection = json.loads((models_dir / "selection.json").read_text())
-    if selection["execution_context"] != execution_context(config_path, data):
+def evaluate_model(config_path):
+    config = load_config(config_path)
+    selection = json.loads((MODELS / "selection.json").read_text())
+    if selection["execution_context"] != execution_context(config_path):
         raise ValueError("Execution context changed after selection")
-    if selection["model_sha256"] != sha256(models_dir / "model.joblib"):
+    if selection["model_sha256"] != sha256(MODELS / "model.joblib"):
         raise ValueError("Model bytes changed after selection")
-    report_path = reports / "holdout.json"
+    report_path = REPORTS / "holdout.json"
     if report_path.exists():
         report = json.loads(report_path.read_text())
         if report["model_sha256"] != selection["model_sha256"]:
@@ -321,14 +257,13 @@ def evaluate_model(config_path, *, prepared_dir=None):
         print("Using the recorded evaluation of this exact model.", flush=True)
     else:
         models = {
-            "baseline": joblib.load(models_dir / "model.joblib"),
-            "majority": joblib.load(models_dir / "majority.joblib"),
+            "baseline": joblib.load(MODELS / "model.joblib"),
+            "majority": joblib.load(MODELS / "majority.joblib"),
         }
         evaluated, groups = evaluate(
-            models, data, config["holdout_start"], config["end_exclusive"], subgroup=True,
-            feature_columns=feature_columns,
+            models, DATA, config["holdout_start"], config["end_exclusive"], subgroup=True
         )
-        subgroup_table(groups).to_csv(reports / "holdout_subgroups.csv", index=False)
+        subgroup_table(groups).to_csv(REPORTS / "holdout_subgroups.csv", index=False)
         write_json(
             report_path,
             {
@@ -348,26 +283,23 @@ def evaluate_model(config_path, *, prepared_dir=None):
         "variant": selection["variant"],
         "selection_metric": selection["selection_metric"],
         "C": selection["variant"].get("C"),
-        "max_iter": joblib.load(models_dir / "model.joblib")[-1].get_params().get("max_iter"),
+        "max_iter": joblib.load(MODELS / "model.joblib")[-1].get_params().get("max_iter"),
         "fit": selection["fit"],
         "trained_before_exclusive": selection["train_end_exclusive"],
-        "raw_features": feature_columns if selection["feature_set"] == "extended_raw" else BASE_FEATURES,
+        "raw_features": BASE_FEATURES,
         "classes": CLASSES,
         "sha256": selection["model_sha256"],
         "provenance": selection["provenance"],
         "scope_cleanup": selection.get("scope_cleanup"),
         "purpose": "Complete preprocessing + evaluated classifier, handed off to the API/infrastructure owners. No post-test refit.",
     }
-    write_json(models_dir / "model_metadata.json", metadata)
-    write_results(config, selection, evaluated, paths)
+    write_json(MODELS / "model_metadata.json", metadata)
+    write_results(config, selection, evaluated)
     return evaluated
 
 
-def write_results(config, selection, evaluated, paths=None):
-    data, _, reports = paths or training_paths(config)
-    extended = input_columns(config) != BASE_FEATURES
-    tables = reports / "tables" if extended else ROOT / "reports/tables"
-    prefix = "extended_raw" if extended else "baseline"
+def write_results(config, selection, evaluated):
+    tables = ROOT / "reports/tables"
     tables.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(
         [
@@ -381,15 +313,15 @@ def write_results(config, selection, evaluated, paths=None):
             }
             for name, result in evaluated.items()
         ]
-    ).to_csv(tables / f"{prefix}_test_metrics.csv", index=False)
-    pd.read_csv(reports / "cross_validation.csv").drop(columns="convergence_warnings").to_csv(
-        tables / f"{prefix}_cross_validation.csv", index=False
+    ).to_csv(tables / "baseline_test_metrics.csv", index=False)
+    pd.read_csv(REPORTS / "cross_validation.csv").drop(columns="convergence_warnings").to_csv(
+        tables / "baseline_cross_validation.csv", index=False
     )
-    manifest = json.loads((data / "manifest.json").read_text())
+    manifest = json.loads((DATA / "manifest.json").read_text())
     pd.DataFrame(manifest["monthly_counts"])[["month", "rows"]].to_csv(
         tables / "prepared_monthly_counts.csv", index=False
     )
-    cv = pd.read_csv(reports / "cross_validation.csv")
+    cv = pd.read_csv(REPORTS / "cross_validation.csv")
     splits = []
     for fold in config["folds"]:
         cutoff = (
@@ -452,7 +384,6 @@ candidatos, o critério e a versão vencedora; staging/production seguem a pipel
 de testes existente. Não se compara automaticamente com execuções históricas
 que usem outros dados ou protocolos de validação.
 """
-    if not extended:
-        (ROOT / "docs").mkdir(exist_ok=True)
-        (ROOT / "docs/baseline-results.md").write_text(text, encoding="utf-8")
-    (reports / "summary.md").write_text(text, encoding="utf-8")
+    (ROOT / "docs").mkdir(exist_ok=True)
+    (ROOT / "docs/baseline-results.md").write_text(text, encoding="utf-8")
+    (REPORTS / "summary.md").write_text(text, encoding="utf-8")

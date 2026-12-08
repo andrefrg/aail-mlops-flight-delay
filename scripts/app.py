@@ -224,7 +224,7 @@ def create_app(model=None, max_batch_size=None):
         g.n_instances = len(instances)
 
         try:
-            frame = prepare_instances(instances, current_model)
+            frame = prepare_instances(instances)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
