@@ -122,6 +122,29 @@ class FlightFeatures(TransformerMixin, BaseEstimator):
         return output
 
 
+ADDITIONAL_RAW_FEATURES = [
+    "Flight_Number_Reporting_Airline",
+    "OriginState",
+    "DestState",
+    "OriginCityMarketID",
+    "DestCityMarketID",
+]
+
+
+class ExtendedRawFlightFeatures(FlightFeatures):
+    """Apply the baseline transformer and retain the selected raw categories."""
+
+    def __init__(self, additional_features):
+        super().__init__()
+        self.additional_features = additional_features
+
+    def transform(self, X):
+        output = super().transform(X)
+        for column in self.additional_features:
+            output[column] = X[column].fillna("").astype(str).str.strip().replace("", "__missing__")
+        return output
+
+
 def frequency_keys(frame):
     return {
         "origin": frame["Origin"],

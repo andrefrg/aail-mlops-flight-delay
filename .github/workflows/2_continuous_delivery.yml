@@ -142,8 +142,8 @@ jobs:
           python3 -m venv "$dvc_env"
           "$dvc_env/bin/python" -m pip install 'dvc[ssh]>=3,<4'
           if [[ -f dvc.lock ]]; then
-            "$dvc_env/bin/dvc" pull data/processed
-            test -f data/processed/manifest.json
+            "$dvc_env/bin/dvc" pull data/processed_extended_raw
+            test -f data/processed_extended_raw/manifest.json
           else
             "$dvc_env/bin/dvc" pull dataset/flights_2022.csv.dvc dataset/flights_2023.csv.dvc
           fi
@@ -155,7 +155,7 @@ jobs:
         shell: bash
         run: |
           if [[ -f dvc.lock ]]; then
-            dataset_mount="type=bind,src=$GITHUB_WORKSPACE/data/processed,dst=/app/data/processed,readonly"
+            dataset_mount="type=bind,src=$GITHUB_WORKSPACE/data/processed_extended_raw,dst=/app/data/processed_extended_raw,readonly"
           else
             dataset_mount="type=bind,src=$GITHUB_WORKSPACE/dataset,dst=/data,readonly"
           fi
@@ -163,7 +163,7 @@ jobs:
             --mount "$dataset_mount" \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
             -e MLFLOW_MODEL_NAME -e MLFLOW_EXPERIMENT_NAME -e COMMIT_SHA \
-            "$IMAGE_PREFIX/training:$IMAGE_COMMIT" --data-dir /data
+            "$IMAGE_PREFIX/training:$IMAGE_COMMIT" --data-dir /data --config configs/shortv2.json
 
       - name: Obter imagem da API
         id: serving
