@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from model_promotion.promote_model import promote_model
+from model_promotion.promote_model import compare_production, promote_model
 from model_promotion.reuse_pr_model import TAG, record_validation, reuse_model, validation_key
 
 
@@ -39,6 +39,19 @@ class PromoteModelTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             promote_model(client, "model", "staging", "production", "a" * 40)
         client.set_registered_model_alias.assert_not_called()
+
+    @patch.dict("os.environ", DEPLOYED_MODEL_REVISION="31")
+    @patch("model_promotion.promote_model.test_macro_f1")
+    def test_promotes_only_when_the_candidate_improves(self, read_score):
+        client = Mock()
+        client.get_model_version_by_alias.return_value = SimpleNamespace(version="32")
+        client.get_model_version.return_value = SimpleNamespace(version="31")
+
+        for candidate_score, approved in [(0.42, "true"), (0.40, "false"), (0.38, "false")]:
+            with self.subTest(candidate_score=candidate_score):
+                read_score.side_effect = [candidate_score, 0.40]
+                decision = compare_production(client, "model", "a" * 40)
+                self.assertEqual(decision, {"approved": approved, "candidate_version": "32"})
 
 
 class ReusePrModelTest(unittest.TestCase):

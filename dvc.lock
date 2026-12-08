@@ -1,0 +1,52 @@
+schema: '2.0'
+stages:
+  prepare:
+    cmd: uv run --frozen python train.py --phase prepare --config 
+      configs/short.json
+    deps:
+    - path: dataset/flights_2022.csv
+      hash: md5
+      md5: a2d9b7ebb628898274926bf57543b4b1
+      size: 3034870106
+    - path: dataset/flights_2023.csv
+      hash: md5
+      md5: 726c7125344ef29142b8aac569a29a1a
+      size: 3095432607
+    - path: src/flight_delay/data/audit.py
+      hash: md5
+      md5: 51c7fa4d338998a7559561971e7b9441
+      size: 19755
+    - path: src/flight_delay/data/prepare.py
+      hash: md5
+      md5: c42f952ae2e88b3c9a46bd773c2ee69b
+      size: 8711
+    - path: train.py
+      hash: md5
+      md5: 9e9d30ec3caa6ac3f0a1048d200fa77d
+      size: 8785
+    params:
+      configs/short.json:
+        chunksize: 100000
+        end_exclusive: '2024-01-01'
+        features:
+        - FlightDate
+        - Reporting_Airline
+        - Origin
+        - Dest
+        - CRSDepTime
+        - CRSArrTime
+        - CRSElapsedTime
+        - Distance
+        holdout_start: '2023-07-01'
+        sample_per_month: 30000
+        seed: 42
+        validation_start: '2023-01-01'
+        years:
+        - 2022
+        - 2023
+    outs:
+    - path: data/processed
+      hash: md5
+      md5: 78a2cdde03d27bab5a22dcf9aebc9896.dir
+      size: 183798262
+      nfiles: 161

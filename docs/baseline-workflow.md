@@ -8,6 +8,30 @@ Os três folds expansivos e o teste final são definidos por datas em
 configs/baseline.json; os nomes das pastas não determinam os splits.
 A amostra mensal fica em data/processed/monthly_sample.parquet.
 
+### Versionar o dataset de treino
+
+Os dois CSV de origem já estão no DVC. A etapa `prepare` em `dvc.yaml`
+versiona também o dataset preparado, com as oito features originais, o alvo
+e os metadados necessários ao treino e à avaliação.
+
+Para publicar a primeira versão a partir de uma máquina com acesso ao remote DVC:
+
+```bash
+dvc pull dataset/flights_2022.csv.dvc dataset/flights_2023.csv.dvc
+dvc repro prepare
+dvc push data/processed
+```
+
+Incluir `dvc.yaml` e o `dvc.lock` gerado no commit. Quando a preparação
+passar a gravar uma nova feature nos Parquet, repetir `dvc repro prepare` e
+`dvc push data/processed` e incluir o novo `dvc.lock` no commit da feature.
+O DVC identifica cada versão pelo hash do conteúdo. Um cálculo que corre
+apenas dentro do modelo fica versionado no código desse modelo.
+
+Com o lockfile, o Continuous Delivery descarrega e usa os Parquet da versão
+indicada pelo commit. Commits anteriores ao primeiro snapshot continuam a
+descarregar os CSV originais e a prepará-los durante o treino.
+
 Para reorganizar dados preparados antigos, sem recalcular ou alterar os ficheiros:
 
 ```bash

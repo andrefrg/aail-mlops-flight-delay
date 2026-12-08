@@ -56,7 +56,7 @@ def main():
         "--phase", choices=["all", "prepare", "train", "evaluate", "register"], default="all"
     )
     parser.add_argument("--data-dir", type=Path, default=ROOT / "dataset")
-    parser.add_argument("--config", type=Path, default=ROOT / "configs/baseline.json")
+    parser.add_argument("--config", type=Path, default=ROOT / "configs/short.json")
     parser.add_argument("--force-prepare", action="store_true")
     parser.add_argument(
         "--no-tracking", action="store_true", help="Run locally without contacting MLflow"
