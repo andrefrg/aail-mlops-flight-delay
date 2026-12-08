@@ -57,7 +57,7 @@ def parquet_files(data, start, end):
             yield path
 
 
-def evaluate(models, data, start, end, subgroup=False):
+def evaluate(models, data, start, end, subgroup=False, *, feature_columns=BASE_FEATURES):
     matrices = {name: np.zeros((3, 3), dtype=np.int64) for name in models}
     groups = defaultdict(lambda: np.zeros((3, 3), dtype=np.int64))
     for path in parquet_files(data, start, end):
@@ -67,7 +67,7 @@ def evaluate(models, data, start, end, subgroup=False):
             continue
         truth = frame["target"].astype(str).to_numpy()
         for name, model in models.items():
-            predicted = model.predict(frame[BASE_FEATURES])
+            predicted = model.predict(frame[feature_columns])
             matrices[name] += confusion_matrix(truth, predicted, labels=CLASSES)
             if subgroup:
                 for field in ["month", "Reporting_Airline", "Origin"]:
