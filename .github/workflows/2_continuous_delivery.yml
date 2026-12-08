@@ -4,12 +4,7 @@ on:
   workflow_run:
     workflows: ["1 - Continuous Integration"]
     types: [completed]
-  workflow_dispatch:
-    inputs:
-      image_commit:
-        description: 'SHA completo de um commit com imagem publicada no GHCR'
-        required: true
-        type: string
+    branches: [main]
 
 permissions:
   contents: read
@@ -31,13 +26,10 @@ env:
 jobs:
   train-model:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_repository.full_name == github.repository &&
-       (github.event.workflow_run.event == 'pull_request' ||
-        (github.event.workflow_run.head_branch == 'main' &&
-         (github.event.workflow_run.event == 'push' ||
-          github.event.workflow_run.event == 'workflow_dispatch'))))
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.event == 'push'
     runs-on: [self-hosted, vm01]
     timeout-minutes: 180
     outputs:
@@ -47,7 +39,6 @@ jobs:
       SERVING_CONTAINER: flight-delay-api-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Obter o commit da imagem publicada pelo CI
-        if: github.event_name == 'workflow_run'
         uses: actions/download-artifact@v4
         with:
           name: source-commit
@@ -57,15 +48,9 @@ jobs:
 
       - name: Validar configuração
         id: config
-        env:
-          MANUAL_COMMIT: ${{ inputs.image_commit }}
         shell: bash
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == 'workflow_run' ]]; then
-            IMAGE_COMMIT=$(cat "$RUNNER_TEMP/flight-delivery/source-commit.txt")
-          else
-            IMAGE_COMMIT="$MANUAL_COMMIT"
-          fi
+          IMAGE_COMMIT=$(cat "$RUNNER_TEMP/flight-delivery/source-commit.txt")
           if [[ ${#IMAGE_COMMIT} -ne 40 || "$IMAGE_COMMIT" == *[!0123456789abcdef]* ]]; then
             echo "Indica o SHA completo de 40 caracteres de um commit."
             exit 1
@@ -88,25 +73,6 @@ jobs:
           ref: ${{ env.IMAGE_COMMIT }}
           persist-credentials: false
 
-      - name: Identificar o conteúdo e os pais do merge
-        id: merge
-        if: github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'push'
-        shell: bash
-        run: |
-          # Uma execução antiga pode referir um commit anterior ao suporte de reutilização.
-          if [[ ! -f model_promotion/reuse_pr_model.py ]]; then
-            exit 0
-          fi
-          # Ler os pais do objeto, mesmo com o checkout shallow.
-          key=$(git cat-file commit "$IMAGE_COMMIT" | awk '
-            BEGIN { header = 1 }
-            /^$/ { header = 0 }
-            header && /^tree [0-9a-f]+$/ { tree = $2 }
-            header && /^parent [0-9a-f]+$/ { parent[++count] = $2 }
-            END { if (count == 2 && tree != "") print parent[1] ":" parent[2] ":" tree }
-          ')
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-
       - name: Autenticar no GHCR
         uses: docker/login-action@v3
         with:
@@ -117,25 +83,7 @@ jobs:
       - name: Obter imagem de treino
         run: docker pull "$IMAGE_PREFIX/training:$IMAGE_COMMIT"
 
-      - name: Procurar um modelo validado no PR para este merge
-        id: reuse
-        if: >-
-          github.event.workflow_run.event == 'push' &&
-          steps.config.outputs.image_commit == github.event.workflow_run.head_sha &&
-          steps.merge.outputs.key != ''
-        env:
-          COMMIT_SHA: ${{ env.IMAGE_COMMIT }}
-          PR_MERGE_KEY: ${{ steps.merge.outputs.key }}
-        shell: bash
-        run: |
-          docker run --rm --entrypoint python \
-            --mount "type=bind,src=$GITHUB_WORKSPACE/model_promotion,dst=/app/model_promotion,readonly" \
-            -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
-            -e MLFLOW_MODEL_NAME -e COMMIT_SHA -e PR_MERGE_KEY \
-            "$IMAGE_PREFIX/training:$IMAGE_COMMIT" -m model_promotion.reuse_pr_model reuse >> "$GITHUB_OUTPUT"
-
       - name: Obter dados com DVC
-        if: steps.reuse.outputs.reused != 'true'
         shell: bash
         run: |
           dvc_env="$RUNNER_TEMP/dvc-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -149,7 +97,6 @@ jobs:
           fi
 
       - name: Executar treino e registo no MLflow
-        if: steps.reuse.outputs.reused != 'true'
         env:
           COMMIT_SHA: ${{ env.IMAGE_COMMIT }}
         shell: bash
@@ -199,19 +146,6 @@ jobs:
           API_BASE_URL: http://127.0.0.1:8081
         run: python3 -m unittest discover -s tests -p test_e2e.py -v
 
-      - name: Registar que o modelo do PR passou os testes
-        if: github.event.workflow_run.event == 'pull_request' && steps.merge.outputs.key != ''
-        env:
-          COMMIT_SHA: ${{ env.IMAGE_COMMIT }}
-          PR_MERGE_KEY: ${{ steps.merge.outputs.key }}
-        shell: bash
-        run: |
-          docker run --rm --entrypoint python \
-            --mount "type=bind,src=$GITHUB_WORKSPACE/model_promotion,dst=/app/model_promotion,readonly" \
-            -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
-            -e MLFLOW_MODEL_NAME -e COMMIT_SHA -e PR_MERGE_KEY \
-            "$IMAGE_PREFIX/training:$IMAGE_COMMIT" -m model_promotion.reuse_pr_model record
-
       - name: Mostrar logs da API se o job falhar
         if: failure()
         run: docker logs "$SERVING_CONTAINER" || true
@@ -227,12 +161,6 @@ jobs:
 
   promote-staging:
     needs: train-model
-    if: >-
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.head_branch == 'main' &&
-      (github.event.workflow_run.event == 'push' ||
-       github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: [self-hosted, vm03]
     timeout-minutes: 15
     permissions:
