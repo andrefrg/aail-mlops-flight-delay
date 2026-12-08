@@ -11,25 +11,16 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler, OrdinalEncoder
 from sklearn.svm import LinearSVC
 from lightgbm import LGBMClassifier
 
-from flight_delay.data.audit import BASE_FEATURES
 from flight_delay.features.build import FlightFeatures, categorical_columns, numeric_columns
-from flight_delay.features.recent import RECENT_DEPARTURE_MEAN
 from flight_delay.models.catboost import CatBoostClassifier
 from flight_delay.models.mlp import TorchMLPClassifier
 
 CLASSES = ["on_time", "moderate_delay", "severe_delay"]
 
 
-def model_input_columns(model):
-    features = getattr(model, "named_steps", {}).get("features")
-    return BASE_FEATURES + (
-        [RECENT_DEPARTURE_MEAN] if getattr(features, "include_recent_departure", False) else []
-    )
-
-
 def make_pipeline(variant, config):
     feature_set = variant.get("feature_set", "baseline")
-    if feature_set not in {"baseline", "recent_departure_30m"}:
+    if feature_set != "baseline":
         raise ValueError(f"Unsupported feature set: {feature_set}")
     if variant["name"] == "majority":
         return Pipeline(
@@ -39,10 +30,9 @@ def make_pipeline(variant, config):
             ]
         )
     estimator = variant.get("estimator", "LogisticRegression")
-    recent_departure = feature_set == "recent_departure_30m"
-    features = FlightFeatures(include_recent_departure=recent_departure)
+    features = FlightFeatures()
     categories = categorical_columns()
-    numerics = numeric_columns() + ([RECENT_DEPARTURE_MEAN] if recent_departure else [])
+    numerics = numeric_columns()
     if estimator == "CatBoostClassifier":
         model = CatBoostClassifier(
             cat_features=categories,

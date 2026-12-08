@@ -7,7 +7,8 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import confusion_matrix
 
-from flight_delay.models.pipeline import CLASSES, model_input_columns
+from flight_delay.data.audit import BASE_FEATURES
+from flight_delay.models.pipeline import CLASSES
 
 
 def metrics(matrix):
@@ -66,7 +67,7 @@ def evaluate(models, data, start, end, subgroup=False):
             continue
         truth = frame["target"].astype(str).to_numpy()
         for name, model in models.items():
-            predicted = model.predict(frame[model_input_columns(model)])
+            predicted = model.predict(frame[BASE_FEATURES])
             matrices[name] += confusion_matrix(truth, predicted, labels=CLASSES)
             if subgroup:
                 for field in ["month", "Reporting_Airline", "Origin"]:

@@ -17,7 +17,6 @@ from flight_delay.data.audit import (
     sha256,
     strip_values,
 )
-from flight_delay.features.recent import RECENT_DEPARTURE_MEAN
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -32,7 +31,6 @@ def preparation_signature(config):
         "seed",
         "years",
         "features",
-        "recent_departure_context",
         "sample_per_month",
         "validation_start",
         "holdout_start",
@@ -66,22 +64,6 @@ def prepare(data_dir, output, config_path, force=False):
     output.parent.mkdir(parents=True, exist_ok=True)
     counts, monthly, sample, invalid_examples = Counter(), Counter(), {}, []
     sources = []
-    recent_delays = None
-    if context_file := config.get("recent_departure_context"):
-        context = data_dir / context_file
-        before = context.stat()
-        recent_delays = (
-            pd.read_parquet(context, columns=["row_id", RECENT_DEPARTURE_MEAN])
-            .set_index("row_id", verify_integrity=True)[RECENT_DEPARTURE_MEAN]
-        )
-        recent_delays = numeric(recent_delays)
-        digest = sha256(context)
-        after = context.stat()
-        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-            raise RuntimeError(f"Source changed during preparation: {context}")
-        sources.append(
-            {"file": str(context_file), "bytes": before.st_size, "sha256": digest, "rows": len(recent_delays)}
-        )
     required = BASE_FEATURES + [
         "Flight_Number_Reporting_Airline",
         "Cancelled",
@@ -123,8 +105,6 @@ def prepare(data_dir, output, config_path, force=False):
                     frame["row_id"] = np.uint64(year * 100_000_000) + frame.index.to_numpy(
                         dtype="uint64"
                     )
-                    if recent_delays is not None:
-                        frame[RECENT_DEPARTURE_MEAN] = frame["row_id"].map(recent_delays).astype("float32")
                     frame["target"] = make_target(raw.loc[frame.index, "ArrDelay"])
                     frame["ArrDelay"] = numeric(raw.loc[frame.index, "ArrDelay"]).astype("float32")
                     duration = numeric(frame["CRSElapsedTime"])

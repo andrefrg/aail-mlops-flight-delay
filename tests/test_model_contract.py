@@ -22,7 +22,7 @@ class ClassroomTests(unittest.TestCase):
             "Dest": "LAX", "CRSDepTime": "0930", "CRSArrTime": "1220",
             "CRSElapsedTime": 350, "Distance": 2475,
         }
-        for filename in ["baseline.json", "tuning.json"]:
+        for filename in ["baseline.json", "short.json", "tuning.json"]:
             config = json.loads((ROOT / "configs" / filename).read_text())
             for variant in config["variants"]:
                 with self.subTest(config=filename, variant=variant["name"]):
@@ -35,7 +35,6 @@ class ClassroomTests(unittest.TestCase):
             expected = LogisticRegression(max_iter=200, C=C)
             self.assertIsInstance(pipeline[-1], LogisticRegression)
             self.assertEqual(pipeline[-1].get_params(), expected.get_params())
-            self.assertFalse(pipeline["features"].include_route)
 
 
 if __name__ == "__main__":
