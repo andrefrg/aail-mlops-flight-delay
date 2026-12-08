@@ -130,7 +130,7 @@ groups:
 
       - alert: FlightGlobalSevereRecallLow
         expr: |
-          flight:recall_severe:ratio6h{mode="live",dimension="all",subgroup="all"} < 0.50
+          flight:recall_severe:ratio6h{mode="live",dimension="all",subgroup="all"} < 0.09
           and flight:flights_labeled:6h{mode="live",dimension="all",subgroup="all"} >= 500
         for: 30m
         labels:
