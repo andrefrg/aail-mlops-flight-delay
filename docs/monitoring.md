@@ -16,6 +16,17 @@ regras para API indisponível, falha de escrita, monitor indisponível ou
 desatualizado, excesso de 5xx e p95 elevado. Sem Alertmanager, os estados ficam
 visíveis no Prometheus, sem notificações externas.
 
+No deploy de produção, o workflow configura Grafana e Prometheus para escutar
+em todas as interfaces da VM (`0.0.0.0`), sem exigir variáveis de bind no
+GitHub nem versionar o IP. Acede pelo IP da VM nas portas 3000 e 9090. O
+arranque manual mantém `127.0.0.1` por defeito. O Prometheus não tem
+autenticação, por isso protege o acesso exposto com firewall/regras de rede. O
+acesso por túnel SSH continua a funcionar:
+
+```bash
+ssh -L 3000:localhost:3000 -L 9090:localhost:9090 user@vm03-deploy
+```
+
 Com qualidade ativada, a API agrega contagens de previsões e bins de drift na
 SQLite partilhada sem ler o leaderboard histórico completo. A chegada posterior
 de `/labels` procura apenas a linha `(mode, request_id)`, junta labels às

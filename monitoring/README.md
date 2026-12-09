@@ -28,6 +28,18 @@ No GitHub, define a variável de repositório `MONITORING_ENABLED` como `true`;
 o workflow passa esse valor à API como `MONITORING_ENABLED=true` e obtém a
 password Grafana do secret `GRAFANA_ADMIN_PASSWORD`.
 
+No deploy de produção, o workflow configura o Grafana e o Prometheus para
+escutar em todas as interfaces da VM (`0.0.0.0`); não é necessário criar
+variáveis de bind no GitHub nem versionar o IP da VM. Acede aos serviços pelo
+IP da VM nas portas 3000 (Grafana) e 9090 (Prometheus). O ficheiro de exemplo
+mantém `127.0.0.1` para arranques manuais locais. O Prometheus não tem
+autenticação: restringe o acesso exposto com firewall/regras de rede. O Grafana
+continua a exigir a password configurada. O túnel SSH continua a funcionar:
+
+```bash
+ssh -L 3000:localhost:3000 -L 9090:localhost:9090 user@vm03-deploy
+```
+
 ```bash
 docker network inspect monitoring_default >/dev/null 2>&1 || docker network create monitoring_default
 docker volume create monitoring_prometheus_data
