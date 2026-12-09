@@ -17,7 +17,6 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from scripts.app import create_app, load_model
 from flight_delay.data.audit import BASE_FEATURES
-from flight_delay.features.build import ADDITIONAL_RAW_FEATURES
 from flight_delay.models.pipeline import make_pipeline
 
 TRAIN_DATA_PATH = ROOT / "data" / "processed" / "monthly_sample.parquet"
@@ -109,30 +108,35 @@ class ClassifyApiTests(unittest.TestCase):
         self.assertEqual(response.get_json(), {"classifications": ["moderate_delay"]})
 
     def test_extended_model_accepts_base_and_extended_requests(self):
-        complete = flight(
-            Flight_Number_Reporting_Airline=117,
-            OriginState="NY",
-            DestState="CA",
-            OriginCityMarketID=31703,
-            DestCityMarketID=32575,
-        )
+        import skops.io as sio
+
+        schema = [
+            {"name": "OriginState", "type": "categorical", "request_field": "ORIGIN_STATE_ABR"},
+            {"name": "DistanceGroup", "type": "numeric", "request_field": "DISTANCE_GROUP"},
+        ]
+        complete = flight(ORIGIN_STATE_ABR="NY", DISTANCE_GROUP=4)
         base_only = flight(Distance=900)
-        columns = BASE_FEATURES + ADDITIONAL_RAW_FEATURES
+        columns = [field["name"] for field in schema]
+        historical = flight(OriginState="NY", DistanceGroup="4")
         training = pd.DataFrame([
-            complete, {**complete, "Distance": 900}, {**complete, "Distance": 200},
+            historical, {**historical, "Distance": 900}, {**historical, "Distance": 200},
         ])
         model = make_pipeline(
-            {"name": "extended", "estimator": "LinearSVC", "feature_set": "extended_raw"}, {}
-        ).fit(training[columns], ["severe_delay", "moderate_delay", "on_time"])
+            {"name": "extended", "estimator": "LinearSVC", "feature_set": "extended_raw"},
+            {"feature_schema": schema},
+        ).fit(training[BASE_FEATURES + columns], ["severe_delay", "moderate_delay", "on_time"])
+        model = sio.loads(sio.dumps(model), trusted=[
+            "flight_delay.features.build.ExtendedRawFlightFeatures", "numpy.dtype",
+        ])
         client = create_app(model).test_client()
 
         with mock.patch.object(model, "predict", wraps=model.predict) as predict:
             response = self.post({"instances": [base_only, complete]}, client)
             self.assertEqual(response.status_code, 200)
             inputs = predict.call_args.args[0]
-            self.assertTrue(inputs.loc[0, ADDITIONAL_RAW_FEATURES].isna().all())
+            self.assertTrue(inputs.loc[0, columns].isna().all())
             self.assertEqual(inputs.loc[1, "OriginState"], "NY")
-            self.assertEqual(str(inputs.loc[1, "OriginCityMarketID"]), "31703")
+            self.assertEqual(inputs.loc[1, "DistanceGroup"], 4.0)
 
         individual = [self.post({"instances": [item]}, client) for item in (base_only, complete)]
         self.assertTrue(all(item.status_code == 200 for item in individual))

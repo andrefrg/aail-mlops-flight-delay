@@ -1,4 +1,4 @@
-"""Explicit feature allowlist: outcomes and identifiers never enter the estimator."""
+"""Flight features available at prediction time."""
 
 import numpy as np
 import pandas as pd
@@ -122,27 +122,51 @@ class FlightFeatures(TransformerMixin, BaseEstimator):
         return output
 
 
-ADDITIONAL_RAW_FEATURES = [
-    "Flight_Number_Reporting_Airline",
-    "OriginState",
-    "DestState",
-    "OriginCityMarketID",
-    "DestCityMarketID",
-]
+# Aliases for the published manifest and models that only stored column names.
+LEGACY_RAW_ALIASES = {
+    "Flight_Number_Reporting_Airline": "OP_CARRIER_FL_NUM",
+    "OriginState": "ORIGIN_STATE_ABR",
+    "DestState": "DEST_STATE_ABR",
+    "OriginCityMarketID": "ORIGIN_CITY_MARKET_ID",
+    "DestCityMarketID": "DEST_CITY_MARKET_ID",
+}
+
+
+def legacy_feature_schema(names):
+    return [
+        {"name": name, "type": "categorical", "request_field": LEGACY_RAW_ALIASES.get(name, name)}
+        for name in names
+    ]
 
 
 class ExtendedRawFlightFeatures(FlightFeatures):
-    """Apply the baseline transformer and retain the selected raw categories."""
+    """Apply the baseline transformer and the schema saved with the model."""
 
-    def __init__(self, additional_features):
+    feature_schema = None  # Older serialized models only have additional_features.
+
+    def __init__(self, additional_features=None, feature_schema=None):
         super().__init__()
         self.additional_features = additional_features
+        self.feature_schema = feature_schema
+
+    def raw_inputs(self, records):
+        frame = pd.DataFrame(records)
+        schema = self.feature_schema or legacy_feature_schema(self.additional_features or ())
+        inputs = frame.reindex(columns=[field["name"] for field in schema])
+        for field in schema:
+            name, alias = field["name"], field["request_field"]
+            values = inputs[name].astype("string").str.strip().replace("", pd.NA)
+            if alias in frame and alias != name:
+                values = values.fillna(frame[alias].astype("string").str.strip().replace("", pd.NA))
+            inputs[name] = numeric(values).astype(float) if field["type"] == "numeric" else values
+        return inputs
 
     def transform(self, X):
         output = super().transform(X)
-        for column in self.additional_features:
-            output[column] = X[column].fillna("").astype(str).str.strip().replace("", "__missing__")
-        return output
+        inputs = self.raw_inputs(X)
+        for column in inputs.select_dtypes(include="string"):
+            inputs[column] = inputs[column].fillna("__missing__").astype(str)
+        return pd.concat([output, inputs], axis=1)
 
 
 def frequency_keys(frame):
