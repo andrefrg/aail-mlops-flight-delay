@@ -190,8 +190,6 @@ def main():
                 mlflow, joblib.load(models / "model.joblib"), ROOT / "src/flight_delay"
             )
             model_name = os.environ.get("MLFLOW_MODEL_NAME", "voos-model")
-            if extended:
-                model_name = os.environ.get("MLFLOW_EXTENDED_RAW_MODEL_NAME", f"{model_name}-extended-raw")
             version = register_model(
                 mlflow, model_info.model_uri, model_name, os.environ.get("COMMIT_SHA")
             )
