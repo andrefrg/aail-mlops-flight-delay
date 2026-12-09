@@ -86,31 +86,26 @@ jobs:
       - name: Obter dados com DVC
         shell: bash
         run: |
+          if [[ ! -f dvc.lock ]]; then
+            echo "::error::Falta o dvc.lock com a versão dos Parquets de treino."
+            exit 1
+          fi
           dvc_env="$RUNNER_TEMP/dvc-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           python3 -m venv "$dvc_env"
           "$dvc_env/bin/python" -m pip install 'dvc[ssh]>=3,<4'
-          if [[ -f dvc.lock ]]; then
-            "$dvc_env/bin/dvc" pull data/processed_extended_raw
-            test -f data/processed_extended_raw/manifest.json
-          else
-            "$dvc_env/bin/dvc" pull dataset/flights_2022.csv.dvc dataset/flights_2023.csv.dvc
-          fi
+          "$dvc_env/bin/dvc" pull data/processed_extended_raw
+          test -f data/processed_extended_raw/manifest.json
 
       - name: Executar treino e registo no MLflow
         env:
           COMMIT_SHA: ${{ env.IMAGE_COMMIT }}
         shell: bash
         run: |
-          if [[ -f dvc.lock ]]; then
-            dataset_mount="type=bind,src=$GITHUB_WORKSPACE/data/processed_extended_raw,dst=/app/data/processed_extended_raw,readonly"
-          else
-            dataset_mount="type=bind,src=$GITHUB_WORKSPACE/dataset,dst=/data,readonly"
-          fi
           docker run --rm \
-            --mount "$dataset_mount" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/data/processed_extended_raw,dst=/app/data/processed_extended_raw,readonly" \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
             -e MLFLOW_MODEL_NAME -e MLFLOW_EXPERIMENT_NAME -e COMMIT_SHA \
-            "$IMAGE_PREFIX/training:$IMAGE_COMMIT" --data-dir /data --config configs/shortv2.json
+            "$IMAGE_PREFIX/training:$IMAGE_COMMIT" --config configs/shortv2.json
 
       - name: Obter imagem da API
         id: serving
