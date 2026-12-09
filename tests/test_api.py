@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from scripts.app import create_app, load_model
 from flight_delay.data.audit import BASE_FEATURES
+from flight_delay.features.build import ADDITIONAL_RAW_FEATURES
 from flight_delay.models.pipeline import make_pipeline
 
 TRAIN_DATA_PATH = ROOT / "data" / "processed" / "monthly_sample.parquet"
@@ -106,6 +107,39 @@ class ClassifyApiTests(unittest.TestCase):
         response = self.post({"instances": [flight(Distance=900)]})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), {"classifications": ["moderate_delay"]})
+
+    def test_extended_model_accepts_base_and_extended_requests(self):
+        complete = flight(
+            Flight_Number_Reporting_Airline=117,
+            OriginState="NY",
+            DestState="CA",
+            OriginCityMarketID=31703,
+            DestCityMarketID=32575,
+        )
+        base_only = flight(Distance=900)
+        columns = BASE_FEATURES + ADDITIONAL_RAW_FEATURES
+        training = pd.DataFrame([
+            complete, {**complete, "Distance": 900}, {**complete, "Distance": 200},
+        ])
+        model = make_pipeline(
+            {"name": "extended", "estimator": "LinearSVC", "feature_set": "extended_raw"}, {}
+        ).fit(training[columns], ["severe_delay", "moderate_delay", "on_time"])
+        client = create_app(model).test_client()
+
+        with mock.patch.object(model, "predict", wraps=model.predict) as predict:
+            response = self.post({"instances": [base_only, complete]}, client)
+            self.assertEqual(response.status_code, 200)
+            inputs = predict.call_args.args[0]
+            self.assertTrue(inputs.loc[0, ADDITIONAL_RAW_FEATURES].isna().all())
+            self.assertEqual(inputs.loc[1, "OriginState"], "NY")
+            self.assertEqual(str(inputs.loc[1, "OriginCityMarketID"]), "31703")
+
+        individual = [self.post({"instances": [item]}, client) for item in (base_only, complete)]
+        self.assertTrue(all(item.status_code == 200 for item in individual))
+        self.assertEqual(
+            response.get_json()["classifications"],
+            [item.get_json()["classifications"][0] for item in individual],
+        )
 
     def test_integer_model_output_is_mapped_to_categories(self):
         client = create_app(IntegerOutputModel()).test_client()
