@@ -87,7 +87,9 @@ def provenance(config_path, variants, data):
     estimators = {variant.get("estimator") for variant in variants}
     if "CatBoostClassifier" in estimators:
         packages.append("catboost")
-    if estimators.intersection({"TorchMLPClassifier", "TorchAutoencoderClassifier"}):
+    if estimators.intersection(
+        {"TorchMLPClassifier", "TorchAutoencoderClassifier", "RegularizedTorchMLPClassifier"}
+    ):
         packages.append("torch")
     if "LGBMClassifier" in estimators:
         packages.append("lightgbm")
@@ -118,7 +120,9 @@ def load_config(config_path, prepared_dir=None):
         make_pipeline(variant, config)
     data = training_paths(config, prepared_dir).data
     manifest = json.loads((data / "manifest.json").read_text())
-    if set(config.get("additional_features", [])) - set(manifest.get("additional_raw_features", [])):
+    if set(config.get("additional_features", [])) - set(
+        manifest.get("additional_raw_features", [])
+    ):
         raise ValueError("The prepared dataset does not declare all requested additional features")
     expected = (
         preparation_signature(config)
@@ -134,11 +138,69 @@ def load_config(config_path, prepared_dir=None):
     return config
 
 
+def stopping_split(frame, fraction, gap_days):
+    """Reserve the last fraction of distinct dates, never splitting a day.
+
+    Called on the already truncated outer-fold training frame. The outer
+    validation and holdout are neither consulted nor passed to the optimizer.
+    """
+    if not np.isfinite(fraction) or not 0 < fraction < 1:
+        raise ValueError("validation_fraction must be between zero and one")
+    if isinstance(gap_days, bool) or not isinstance(gap_days, int) or gap_days < 0:
+        raise ValueError("validation_gap_days must be a nonnegative integer")
+    dates = pd.to_datetime(frame["FlightDate"], format="%Y-%m-%d", errors="coerce")
+    if dates.isna().any():
+        raise ValueError("Stopping split requires valid FlightDate values")
+    unique = np.sort(dates.unique())
+    count = int(np.ceil(len(unique) * fraction))
+    if count < 1 or count >= len(unique):
+        raise ValueError("Not enough distinct dates for temporal early stopping")
+    start = pd.Timestamp(unique[-count])
+    cutoff = start - pd.Timedelta(days=gap_days)
+    inner = frame.loc[dates.lt(cutoff)].copy()
+    stopping = frame.loc[dates.ge(start)].copy()
+    if inner.empty or stopping.empty:
+        raise ValueError("Temporal early-stopping split is empty after applying its gap")
+    return (
+        inner,
+        stopping,
+        {
+            "inner_train_end_exclusive": cutoff.strftime("%Y-%m-%d"),
+            "stopping_start": start.strftime("%Y-%m-%d"),
+            "early_stopping_train_rows": len(inner),
+            "early_stopping_validation_rows": len(stopping),
+            "early_stopping_gap_rows": len(frame) - len(inner) - len(stopping),
+        },
+    )
+
+
 def fit(model, frame, feature_columns=BASE_FEATURES):
+    from flight_delay.models.mlp import RegularizedTorchMLPClassifier
+
     started = time.monotonic()
+    stopping_info = {}
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ConvergenceWarning)
-        model.fit(frame[feature_columns], frame["target"].astype(str))
+        classifier = model[-1]
+        if isinstance(classifier, RegularizedTorchMLPClassifier):
+            inner, stopping, stopping_info = stopping_split(
+                frame, classifier.validation_fraction, classifier.validation_gap_days
+            )
+            preprocessing = model[:-1]
+            train_inputs = preprocessing.fit_transform(inner[feature_columns], inner["target"])
+            stopping_inputs = preprocessing.transform(stopping[feature_columns])
+            classifier.fit(
+                train_inputs,
+                inner["target"].astype(str),
+                validation_data=(stopping_inputs, stopping["target"].astype(str)),
+            )
+            stopping_info.update(
+                best_epoch=classifier.best_epoch_,
+                early_stopping_macro_f1=classifier.best_validation_macro_f1_,
+                stopped_early=classifier.stopped_early_,
+            )
+        else:
+            model.fit(frame[feature_columns], frame["target"].astype(str))
     iterations = getattr(model[-1], "n_iter_", None)
     return {
         "train_rows": len(frame),
@@ -148,6 +210,7 @@ def fit(model, frame, feature_columns=BASE_FEATURES):
         ],
         "iterations": int(np.max(np.atleast_1d(iterations))) if iterations is not None else None,
         "trees": getattr(model[-1], "n_estimators", None),
+        **stopping_info,
     }
 
 
@@ -227,13 +290,21 @@ def train(config_path, retrain=False, *, prepared_dir=None):
             information[name] = fit(models[name], training, feature_columns)
             print(f"Fit {fold['name']} / {name}: {len(training):,} sampled rows", flush=True)
         evaluated, _ = evaluate(
-            models, data, fold["validation_start"], fold["validation_end"],
+            models,
+            data,
+            fold["validation_start"],
+            fold["validation_end"],
             feature_columns=feature_columns,
         )
         validation_details[fold["name"]] = {
             "train_end_exclusive": train_end,
             "train_rows_sha256": hashlib.sha256(training.row_id.to_numpy().tobytes()).hexdigest(),
             "models": evaluated,
+            "training_history": {
+                name: fitted[-1].history_
+                for name, fitted in models.items()
+                if hasattr(fitted[-1], "history_")
+            },
         }
         for variant in variants:
             name = variant["name"]
@@ -317,7 +388,11 @@ def evaluate_model(config_path, *, prepared_dir=None):
             "majority": joblib.load(models_dir / "majority.joblib"),
         }
         evaluated, groups = evaluate(
-            models, data, config["holdout_start"], config["end_exclusive"], subgroup=True,
+            models,
+            data,
+            config["holdout_start"],
+            config["end_exclusive"],
+            subgroup=True,
             feature_columns=feature_columns,
         )
         subgroup_table(groups).to_csv(reports / "holdout_subgroups.csv", index=False)
@@ -343,7 +418,9 @@ def evaluate_model(config_path, *, prepared_dir=None):
         "max_iter": joblib.load(models_dir / "model.joblib")[-1].get_params().get("max_iter"),
         "fit": selection["fit"],
         "trained_before_exclusive": selection["train_end_exclusive"],
-        "raw_features": feature_columns if selection["feature_set"] == "extended_raw" else BASE_FEATURES,
+        "raw_features": feature_columns
+        if selection["feature_set"] == "extended_raw"
+        else BASE_FEATURES,
         "classes": CLASSES,
         "sha256": selection["model_sha256"],
         "provenance": selection["provenance"],

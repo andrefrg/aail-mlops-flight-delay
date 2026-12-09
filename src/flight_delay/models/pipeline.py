@@ -3,7 +3,11 @@
 import numpy as np
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
-from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier, HistGradientBoostingClassifier
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    RandomForestClassifier,
+    HistGradientBoostingClassifier,
+)
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
@@ -19,7 +23,11 @@ from flight_delay.features.build import (
     numeric_columns,
 )
 from flight_delay.models.catboost import CatBoostClassifier
-from flight_delay.models.mlp import TorchAutoencoderClassifier, TorchMLPClassifier
+from flight_delay.models.mlp import (
+    RegularizedTorchMLPClassifier,
+    TorchAutoencoderClassifier,
+    TorchMLPClassifier,
+)
 
 CLASSES = ["on_time", "moderate_delay", "severe_delay"]
 
@@ -56,9 +64,26 @@ def make_pipeline(variant, config):
             random_seed=config.get("seed", 42),
         )
         return Pipeline([("features", features), ("classifier", model)])
-    if estimator in ("TorchMLPClassifier", "TorchAutoencoderClassifier"):
+    if estimator in (
+        "TorchMLPClassifier",
+        "TorchAutoencoderClassifier",
+        "RegularizedTorchMLPClassifier",
+    ):
         model_class = TorchMLPClassifier
         options = {}
+        if estimator == "RegularizedTorchMLPClassifier":
+            model_class = RegularizedTorchMLPClassifier
+            options = {
+                key: variant.get(key, default)
+                for key, default in {
+                    "dropout": 0.25,
+                    "weight_decay": 0.0001,
+                    "patience": 8,
+                    "min_delta": 0.001,
+                    "validation_fraction": 0.15,
+                    "validation_gap_days": config.get("gap_days", 7),
+                }.items()
+            }
         if estimator == "TorchAutoencoderClassifier":
             model_class = TorchAutoencoderClassifier
             options = {
@@ -86,7 +111,9 @@ def make_pipeline(variant, config):
         model = LogisticRegression(**parameters)
     elif estimator in ["RandomForestClassifier", "ExtraTreesClassifier"]:
         forest_class = (
-            RandomForestClassifier if estimator == "RandomForestClassifier" else ExtraTreesClassifier
+            RandomForestClassifier
+            if estimator == "RandomForestClassifier"
+            else ExtraTreesClassifier
         )
         model = forest_class(
             n_estimators=variant.get("n_estimators", 60),
@@ -112,7 +139,7 @@ def make_pipeline(variant, config):
             learning_rate=variant.get("learning_rate", 0.1),
             class_weight=variant.get("class_weight"),
             categorical_features=categorical_mask,
-            early_stopping=False, 
+            early_stopping=False,
             random_state=config.get("seed", 42),
         )
     elif estimator == "LGBMClassifier":
@@ -134,8 +161,8 @@ def make_pipeline(variant, config):
                     "categorical",
                     OrdinalEncoder(
                         handle_unknown="use_encoded_value",
-                        unknown_value=np.nan,   # valores nunca vistos tratados como em falta
-                        max_categories=254,     # HistGB aceita no máximo 255 categorias
+                        unknown_value=np.nan,  # valores nunca vistos tratados como em falta
+                        max_categories=254,  # HistGB aceita no máximo 255 categorias
                         dtype=np.float64,
                     ),
                     categories,

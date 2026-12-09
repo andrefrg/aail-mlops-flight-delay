@@ -29,7 +29,11 @@ def log_selected_model(mlflow, model, code_path):
     elif estimator == "CatBoostClassifier":
         trusted_types.append("flight_delay.models.catboost.CatBoostClassifier")
         runtime_packages.append("catboost")
-    elif estimator in ("TorchMLPClassifier", "TorchAutoencoderClassifier"):
+    elif estimator in (
+        "TorchMLPClassifier",
+        "TorchAutoencoderClassifier",
+        "RegularizedTorchMLPClassifier",
+    ):
         trusted_types.append(f"flight_delay.models.mlp.{estimator}")
     elif estimator == "LGBMClassifier":
         trusted_types.extend(
@@ -115,6 +119,19 @@ def log_candidate_runs(mlflow, reports, config, selection, execution_type):
                     {f"validation_{m}": float(row[m]) for m in VALIDATION_METRICS if m in row},
                     step=index,
                 )
+                fit_metrics = {
+                    f"fit_{key}": float(row[key])
+                    for key in (
+                        "iterations",
+                        "best_epoch",
+                        "early_stopping_macro_f1",
+                        "early_stopping_train_rows",
+                        "early_stopping_validation_rows",
+                    )
+                    if key in row and row[key] is not None and np.isfinite(float(row[key]))
+                }
+                if fit_metrics:
+                    mlflow.log_metrics(fit_metrics, step=index)
             mlflow.log_dict(
                 {
                     "folds": json.loads(scores.to_json(orient="records")),
@@ -124,6 +141,20 @@ def log_candidate_runs(mlflow, reports, config, selection, execution_type):
                         if name in value["models"]
                     },
                     "trained_utc": selection["provenance"]["created_utc"],
+                    "training_history": {
+                        fold: value.get("training_history", {}).get(name, [])
+                        for fold, value in details.items()
+                        if name in value.get("training_history", {})
+                    },
                 },
                 "validation.json",
             )
+            for fold, value in details.items():
+                for epoch in value.get("training_history", {}).get(name, []):
+                    mlflow.log_metrics(
+                        {
+                            f"inner_{fold}_{key}": float(epoch[key])
+                            for key in ("train_loss", "stopping_loss", "stopping_macro_f1")
+                        },
+                        step=int(epoch["epoch"]),
+                    )
