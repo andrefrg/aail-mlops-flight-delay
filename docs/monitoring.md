@@ -23,6 +23,14 @@ arranque manual mantém `127.0.0.1` por defeito. O Prometheus não tem
 autenticação, por isso protege o acesso exposto com firewall/regras de rede. O
 acesso por túnel SSH continua a funcionar:
 
+Para este teste, o fluxo completo de treino e staging corre quando o push altera
+configuração de treino (`configs/*.json` ou `configs/feature_policy.csv`), dados
+DVC, código fora de `src/flight_delay/monitoring/`, componentes de treino/API,
+testes não relacionados com monitoring ou workflows. Os restantes pushes saltam
+a construção/publicação das imagens de treino/API, o treino, a promoção e os
+testes de staging; o workflow de deployment continua a atualizar a stack de
+monitoring.
+
 ```bash
 ssh -L 3000:localhost:3000 -L 9090:localhost:9090 user@vm03-deploy
 ```

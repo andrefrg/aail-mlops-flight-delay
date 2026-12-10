@@ -24,12 +24,45 @@ env:
   MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PASSWORD }}
 
 jobs:
+  classify-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      monitoring_only: ${{ steps.scope.outputs.monitoring_only }}
+    steps:
+      - name: Obter o âmbito do deploy publicado pelo CI
+        uses: actions/download-artifact@v4
+        with:
+          name: deployment-scope
+          path: ${{ runner.temp }}/flight-delivery-scope
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Confirmar o âmbito do deploy
+        id: scope
+        shell: bash
+        run: |
+          scope=$(cat "$RUNNER_TEMP/flight-delivery-scope/deployment-scope.txt")
+          if [[ "$scope" != "full" && "$scope" != "monitoring-only" ]]; then
+            echo "::error::Âmbito de deploy inválido: $scope"
+            exit 1
+          fi
+          monitoring_only=false
+          if [[ "$scope" == "monitoring-only" ]]; then
+            monitoring_only=true
+          fi
+          echo "monitoring_only=$monitoring_only" >> "$GITHUB_OUTPUT"
+
   train-model:
+    needs: classify-changes
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.event == 'push'
+      github.event.workflow_run.event == 'push' &&
+      needs.classify-changes.outputs.monitoring_only != 'true'
     runs-on: [self-hosted, vm01]
     timeout-minutes: 180
     outputs:
@@ -155,7 +188,10 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/dvc-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
   promote-staging:
-    needs: train-model
+    needs: [classify-changes, train-model]
+    if: >-
+      needs.classify-changes.outputs.monitoring_only != 'true' &&
+      needs.train-model.result == 'success'
     runs-on: [self-hosted, vm03]
     timeout-minutes: 15
     permissions:
