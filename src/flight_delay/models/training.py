@@ -15,9 +15,9 @@ import numpy as np
 import pandas as pd
 from sklearn.exceptions import ConvergenceWarning
 
-from flight_delay.data.audit import BASE_FEATURES, sha256
+from flight_delay.data.audit import BASE_FEATURES, PROJECT_ROOT, sha256
 from flight_delay.data.prepare import ROOT, preparation_signature, write_json
-from flight_delay.features.build import ADDITIONAL_RAW_FEATURES
+from flight_delay.features.build import LEADERBOARD_INPUT_NAMES, legacy_feature_schema
 from flight_delay.models.evaluation import evaluate, subgroup_table
 from flight_delay.models.pipeline import CLASSES, make_pipeline
 
@@ -33,13 +33,28 @@ class TrainingPaths(NamedTuple):
 
 
 def input_columns(config):
-    return [*config["features"], *config.get("additional_features", [])]
+    return config["features"] + [field["name"] for field in config.get("feature_schema", [])]
+
+
+def validate_feature_schema(schema):
+    policy = pd.read_csv(PROJECT_ROOT / "configs/feature_policy.csv")
+    allowed = set(policy.loc[policy["role"].eq("candidate"), "feature"]) - set(BASE_FEATURES)
+    names = [field["name"] for field in schema]
+    if not names or len(names) != len(set(names)) or set(names) - allowed:
+        raise ValueError("Additional features must be unique pre-departure fields")
+    aliases = [*LEADERBOARD_INPUT_NAMES.values(), *(field["request_field"] for field in schema)]
+    if any(field["type"] not in ("categorical", "numeric") for field in schema):
+        raise ValueError("Additional features must be categorical or numeric")
+    if not all(isinstance(alias, str) and alias.isidentifier() for alias in aliases):
+        raise ValueError("Each additional feature needs a valid request field name")
+    if len(aliases) != len(set(aliases)):
+        raise ValueError("Request field names must be unique")
 
 
 def training_paths(config, prepared_dir=None):
     if prepared_dir is None:
         prepared_dir = ROOT / config["prepared_dir"] if "prepared_dir" in config else DATA
-    if config.get("additional_features"):
+    if config.get("feature_set") == "extended_raw":
         return TrainingPaths(
             prepared_dir,
             MODELS / "extended_raw",
@@ -50,14 +65,8 @@ def training_paths(config, prepared_dir=None):
 
 def read_config(config_path):
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
-    additional = config.get("additional_features", [])
-    if (
-        not isinstance(additional, list)
-        or any(name not in ADDITIONAL_RAW_FEATURES for name in additional)
-        or len(additional) != len(set(additional))
-    ):
-        raise ValueError("Additional features must be unique columns from the raw allowlist")
-    if additional:
+    if config.get("feature_set") == "extended_raw" or config.get("additional_features"):
+        config["feature_set"] = "extended_raw"
         config["variants"] = [
             {**variant, "feature_set": "extended_raw"} for variant in config["variants"]
         ]
@@ -114,12 +123,23 @@ def load_config(config_path, prepared_dir=None):
     names = [variant["name"] for variant in config["variants"]]
     if not names or len(names) != len(set(names)) or "majority" in names:
         raise ValueError("Candidate names must be unique and exclude the majority reference")
-    for variant in config["variants"]:
-        make_pipeline(variant, config)
     data = training_paths(config, prepared_dir).data
     manifest = json.loads((data / "manifest.json").read_text())
-    if set(config.get("additional_features", [])) - set(manifest.get("additional_raw_features", [])):
-        raise ValueError("The prepared dataset does not declare all requested additional features")
+    if config.get("feature_set") == "extended_raw":
+        schema = manifest.get("feature_schema")
+        if schema is None:
+            # The published dataset predates typed features and only lists column names.
+            available = manifest.get("additional_raw_features", [])
+            additional = config.get("additional_features", available)
+            if not isinstance(additional, list) or any(
+                not isinstance(name, str) or name not in available for name in additional
+            ):
+                raise ValueError("The prepared dataset does not declare all requested features")
+            schema = legacy_feature_schema(additional)
+        validate_feature_schema(schema)
+        config["feature_schema"] = schema
+    for variant in config["variants"]:
+        make_pipeline(variant, config)
     expected = (
         preparation_signature(config)
         if "preparation_config_sha256" in manifest
@@ -209,6 +229,9 @@ def train(config_path, retrain=False, *, prepared_dir=None):
         (reports / "holdout.json").unlink(missing_ok=True)
         (reports / "holdout_subgroups.csv").unlink(missing_ok=True)
     sample = pd.read_parquet(data / "monthly_sample.parquet")
+    missing = sorted(set(feature_columns) - set(sample.columns))
+    if missing:
+        raise ValueError(f"The prepared training sample is missing columns: {missing}")
     sample = sample.loc[sample["FlightDate"].lt(config["holdout_start"])].copy()
     variants = [{"name": "majority"}] + config["variants"]
     reports.mkdir(parents=True, exist_ok=True)
