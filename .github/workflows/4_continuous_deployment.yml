@@ -8,6 +8,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: flight-delay-promotion
+  cancel-in-progress: false
+
 jobs:
   check-staging:
     if: >-
@@ -57,9 +61,6 @@ jobs:
       actions: read
       contents: read
       packages: read
-    concurrency:
-      group: flight-delay-promotion
-      cancel-in-progress: false
     env:
       REGISTRY: ${{ vars.REGISTRY }}
       MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
@@ -123,59 +124,6 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ github.token }}
-
-      - name: Confirmar margem para monitorizacao antes de alterar o servico
-        if: env.MONITORING_ENABLED == 'true'
-        run: bash scripts/check_monitoring_host.sh
-
-      - name: Preparar a rede e os volumes da monitorizacao
-        shell: bash
-        run: |
-          if ! docker network inspect monitoring_default >/dev/null 2>&1; then
-            docker network create monitoring_default
-          fi
-          docker volume create monitoring_prometheus_data >/dev/null
-          docker volume create monitoring_grafana_data >/dev/null
-          docker volume inspect flight-delay-leaderboard >/dev/null
-
-      - name: Criar o env-file temporario da monitorizacao
-        env:
-          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
-        shell: bash
-        run: |
-          umask 077
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-
-          password = os.environ.get("GRAFANA_ADMIN_PASSWORD", "")
-          if not password or "\n" in password or "\r" in password:
-              raise SystemExit("Configura GRAFANA_ADMIN_PASSWORD como secret de uma linha.")
-
-          escaped_password = password.replace("\\", "\\\\").replace("'", "\\'")
-          lines = [
-              "GRAFANA_ADMIN_USER=admin",
-              f"GRAFANA_ADMIN_PASSWORD='{escaped_password}'",
-              "MONITOR_API_VOLUME=flight-delay-leaderboard",
-              "MONITOR_API_HEALTH_URL=http://flight-delay-api:8000/health",
-              "GRAFANA_BIND_ADDRESS=0.0.0.0",
-              "PROMETHEUS_BIND_ADDRESS=0.0.0.0",
-              "GRAFANA_PORT=3000",
-              "PROMETHEUS_PORT=9090",
-              "MONITOR_PORT=9101",
-              "MONITORING_MAX_DB_MB=16",
-              f"MONITOR_IMAGE_TAG={os.environ['COMMIT_SHA']}",
-          ]
-          with open(".env.monitoring", "w", encoding="utf-8", newline="\n") as env_file:
-              env_file.write("\n".join(lines) + "\n")
-          os.chmod(".env.monitoring", 0o600)
-          PY
-
-      - name: Validar e construir a imagem do monitor
-        shell: bash
-        run: |
-          docker-compose --env-file .env.monitoring -f monitoring/docker-compose.yml config --quiet
-          docker-compose --env-file .env.monitoring -f monitoring/docker-compose.yml build monitor
 
       - name: Descarregar e confirmar a imagem de produção
         shell: bash
@@ -252,20 +200,119 @@ jobs:
           PY
           docker update --restart unless-stopped "$PRODUCTION_CONTAINER"
 
-      - name: Remover o monitor lancado manualmente
-        shell: bash
-        run: |
-          if docker container inspect flight-delay-monitor >/dev/null 2>&1; then
-            docker rm -f flight-delay-monitor
-          fi
-
-      - name: Arrancar a stack de monitorizacao
-        run: docker-compose --env-file .env.monitoring -f monitoring/docker-compose.yml up -d --force-recreate
-
       - name: Mostrar logs da API se o deploy falhar
         if: failure() && steps.deploy-api.outcome == 'failure'
         run: docker logs --tail 100 "$PRODUCTION_CONTAINER" || true
 
-      - name: Remover o env-file temporario
+  deploy-monitoring:
+    needs: [check-staging, deploy-prod]
+    if: >-
+      always() &&
+      needs.check-staging.result == 'success' &&
+      needs.deploy-prod.result != 'failure' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'workflow_run'
+    runs-on: [self-hosted, vm03]
+    environment: production
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Obter o código
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Confirmar margem para monitorização
+        shell: bash
+        run: bash scripts/check_monitoring_host.sh
+
+      - name: Preparar a rede e os volumes Docker
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker network inspect monitoring_default >/dev/null 2>&1 || \
+            docker network create monitoring_default
+
+          docker volume create monitoring_prometheus_data >/dev/null
+          docker volume create monitoring_grafana_data >/dev/null
+
+          # O Compose declara este volume como external.
+          # Não criar um volume vazio se o volume da API não existir.
+          docker volume inspect flight-delay-leaderboard >/dev/null
+
+      - name: Criar configuração do monitor
+        shell: bash
+        env:
+          MONITOR_IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          test -n "$GRAFANA_ADMIN_PASSWORD"
+
+          python3 - <<'PY'
+          import os
+
+          lines = [
+              "GRAFANA_ADMIN_USER=admin",
+              "MONITOR_API_VOLUME=flight-delay-leaderboard",
+              "MONITOR_API_HEALTH_URL=http://flight-delay-api:8000/health",
+              "GRAFANA_BIND_ADDRESS=0.0.0.0",
+              "PROMETHEUS_BIND_ADDRESS=0.0.0.0",
+              "GRAFANA_PORT=3000",
+              "PROMETHEUS_PORT=9090",
+              "MONITOR_PORT=9101",
+              "MONITORING_MAX_DB_MB=16",
+              f"MONITOR_IMAGE_TAG={os.environ['MONITOR_IMAGE_TAG']}",
+          ]
+
+          with open(".env.monitoring", "w", encoding="utf-8") as f:
+              f.write("\n".join(lines) + "\n")
+
+          os.chmod(".env.monitoring", 0o600)
+          PY
+
+      - name: Validar e construir o serviço monitor
+        shell: bash
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          docker-compose \
+            --env-file .env.monitoring \
+            -f monitoring/docker-compose.yml config --quiet
+
+          docker-compose \
+            --env-file .env.monitoring \
+            -f monitoring/docker-compose.yml build monitor
+
+      - name: Atualizar Prometheus e Grafana
+        shell: bash
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          docker-compose \
+            --env-file .env.monitoring \
+            -f monitoring/docker-compose.yml \
+            up -d --force-recreate
+
+      - name: Verificar estado dos serviços
+        if: always()
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        shell: bash
+        run: |
+          docker-compose \
+            --env-file .env.monitoring \
+            -f monitoring/docker-compose.yml ps || true
+
+      - name: Remover configuração temporária
         if: always()
         run: rm -f .env.monitoring
