@@ -6,6 +6,7 @@ from flight_delay.data.audit import BASE_FEATURES
 from flight_delay.features.build import (
     LEADERBOARD_INPUT_NAMES, ExtendedRawFlightFeatures, FlightFeatures, serving_frame,
 )
+from flight_delay.features.history import PreviousDayRiskFeatures
 from flight_delay.models.pipeline import CLASSES
 
 
@@ -42,3 +43,16 @@ def classify_payload(model, payload):
     if any(prediction not in CLASSES for prediction in predictions):
         raise ValueError("Model returned an unsupported prediction category")
     return {"classifications": predictions}
+
+
+def previous_day_transformer(model):
+    features = getattr(model, "named_steps", {}).get("features")
+    return features if isinstance(features, PreviousDayRiskFeatures) else None
+
+
+def predict_instances(model, frame, history=None):
+    features = previous_day_transformer(model)
+    if features is None or history is None:
+        return model.predict(frame)
+    context = features.transform_with_history(frame, history)
+    return model[1:].predict(context)

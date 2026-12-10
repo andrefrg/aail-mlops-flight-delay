@@ -18,7 +18,10 @@ from sklearn.exceptions import ConvergenceWarning
 from flight_delay.data.audit import BASE_FEATURES, PROJECT_ROOT, sha256
 from flight_delay.data.prepare import ROOT, preparation_signature, write_json
 from flight_delay.features.build import LEADERBOARD_INPUT_NAMES, legacy_feature_schema
-from flight_delay.models.evaluation import evaluate, subgroup_table
+from flight_delay.features.history import (
+    HistoricalFlightFeatures, PreviousDayRiskFeatures, read_monthly_history,
+)
+from flight_delay.models.evaluation import daily_delay_history, evaluate, subgroup_table
 from flight_delay.models.pipeline import CLASSES, make_pipeline
 
 DATA = ROOT / "data/processed"
@@ -60,6 +63,12 @@ def training_paths(config, prepared_dir=None):
             MODELS / "extended_raw",
             REPORTS.with_name("extended_raw"),
         )
+    if "history" in config:
+        return TrainingPaths(
+            prepared_dir,
+            MODELS / "historical_context",
+            REPORTS.with_name("historical_context"),
+        )
     return TrainingPaths(prepared_dir, MODELS, REPORTS)
 
 
@@ -100,7 +109,7 @@ def provenance(config_path, variants, data):
         {"TorchMLPClassifier", "TorchAutoencoderClassifier", "RegularizedTorchMLPClassifier"}
     ):
         packages.append("torch")
-    if "LGBMClassifier" in estimators:
+    if estimators.intersection({"LGBMClassifier", "OrdinalLGBMClassifier"}):
         packages.append("lightgbm")
     return {
         "created_utc": datetime.now(timezone.utc).isoformat(),
@@ -192,7 +201,7 @@ def stopping_split(frame, fraction, gap_days):
     )
 
 
-def fit(model, frame, feature_columns=BASE_FEATURES):
+def fit(model, frame, feature_columns=BASE_FEATURES, *, history=None, cutoff=None):
     from flight_delay.models.mlp import RegularizedTorchMLPClassifier
 
     started = time.monotonic()
@@ -200,13 +209,26 @@ def fit(model, frame, feature_columns=BASE_FEATURES):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ConvergenceWarning)
         classifier = model[-1]
+        feature_options = {}
+        if isinstance(model["features"], HistoricalFlightFeatures):
+            feature_options = {"history": history, "cutoff": cutoff}
         if isinstance(classifier, RegularizedTorchMLPClassifier):
             inner, stopping, stopping_info = stopping_split(
                 frame, classifier.validation_fraction, classifier.validation_gap_days
             )
             preprocessing = model[:-1]
-            train_inputs = preprocessing.fit_transform(inner[feature_columns], inner["target"])
-            stopping_inputs = preprocessing.transform(stopping[feature_columns])
+            if feature_options:
+                feature_options["cutoff"] = stopping_info["inner_train_end_exclusive"]
+            train_inputs = preprocessing.fit_transform(
+                inner[feature_columns], inner["target"],
+                **{f"features__{key}": value for key, value in feature_options.items()},
+            )
+            features = model["features"]
+            if isinstance(features, PreviousDayRiskFeatures):
+                context = features.transform_with_history(stopping[feature_columns], history)
+                stopping_inputs = preprocessing[1:].transform(context)
+            else:
+                stopping_inputs = preprocessing.transform(stopping[feature_columns])
             classifier.fit(
                 train_inputs,
                 inner["target"].astype(str),
@@ -218,7 +240,10 @@ def fit(model, frame, feature_columns=BASE_FEATURES):
                 stopped_early=classifier.stopped_early_,
             )
         else:
-            model.fit(frame[feature_columns], frame["target"].astype(str))
+            model.fit(
+                frame[feature_columns], frame["target"].astype(str),
+                **{f"features__{key}": value for key, value in feature_options.items()},
+            )
     iterations = getattr(model[-1], "n_iter_", None)
     return {
         "train_rows": len(frame),
@@ -265,7 +290,7 @@ def execution_context(config_path, data=None):
     }
 
 
-def train(config_path, retrain=False, *, prepared_dir=None):
+def train(config_path, retrain=False, *, prepared_dir=None, data_dir=ROOT / "dataset"):
     config = load_config(config_path, prepared_dir)
     data, models_dir, reports = training_paths(config, prepared_dir)
     feature_columns = input_columns(config)
@@ -294,6 +319,20 @@ def train(config_path, retrain=False, *, prepared_dir=None):
     if missing:
         raise ValueError(f"The prepared training sample is missing columns: {missing}")
     sample = sample.loc[sample["FlightDate"].lt(config["holdout_start"])].copy()
+    history = None
+    use_previous_day = config.get("history", {}).get("risk_window") == "previous_day"
+    if use_previous_day:
+        history = daily_delay_history(data, sample["FlightDate"].min(), config["holdout_start"])
+    elif "history" in config:
+        manifest = json.loads((data / "manifest.json").read_text())
+        _, history_end = before(sample, config["holdout_start"], config["gap_days"])
+        pressure = any(
+            variant.get("feature_set") in ("schedule_pressure", "historical_context")
+            for variant in config["variants"]
+        )
+        history = read_monthly_history(
+            Path(data_dir), manifest["sources"], history_end, config["chunksize"], pressure=pressure
+        )
     variants = [{"name": "majority"}] + config["variants"]
     reports.mkdir(parents=True, exist_ok=True)
     models_dir.mkdir(parents=True, exist_ok=True)
@@ -308,7 +347,12 @@ def train(config_path, retrain=False, *, prepared_dir=None):
         for variant in variants:
             name = variant["name"]
             models[name] = make_pipeline(variant, config)
-            information[name] = fit(models[name], training, feature_columns)
+            if isinstance(models[name]["features"], HistoricalFlightFeatures):
+                information[name] = fit(
+                    models[name], training, feature_columns, history=history, cutoff=train_end
+                )
+            else:
+                information[name] = fit(models[name], training, feature_columns)
             print(f"Fit {fold['name']} / {name}: {len(training):,} sampled rows", flush=True)
         evaluated, _ = evaluate(
             models,
@@ -316,6 +360,7 @@ def train(config_path, retrain=False, *, prepared_dir=None):
             fold["validation_start"],
             fold["validation_end"],
             feature_columns=feature_columns,
+            previous_day_history=history if use_previous_day else None,
         )
         validation_details[fold["name"]] = {
             "train_end_exclusive": train_end,
@@ -360,7 +405,10 @@ def train(config_path, retrain=False, *, prepared_dir=None):
     write_json(reports / "validation_details.json", validation_details)
     training, cutoff = before(sample, config["holdout_start"], config["gap_days"])
     model = make_pipeline(variant, config)
-    fit_info = fit(model, training, feature_columns)
+    if isinstance(model["features"], HistoricalFlightFeatures):
+        fit_info = fit(model, training, feature_columns, history=history, cutoff=cutoff)
+    else:
+        fit_info = fit(model, training, feature_columns)
     majority = make_pipeline({"name": "majority"}, config)
     fit(majority, training)
     joblib.dump(model, models_dir / "model.joblib", compress=3)
@@ -454,10 +502,10 @@ def evaluate_model(config_path, *, prepared_dir=None):
 
 
 def write_results(config, selection, evaluated, paths=None):
-    data, _, reports = paths or training_paths(config)
-    extended = input_columns(config) != BASE_FEATURES
-    tables = reports / "tables" if extended else ROOT / "reports/tables"
-    prefix = "extended_raw" if extended else "baseline"
+    data, models_dir, reports = paths or training_paths(config)
+    separate = input_columns(config) != BASE_FEATURES or "history" in config
+    tables = reports / "tables" if separate else ROOT / "reports/tables"
+    prefix = reports.name if separate else "baseline"
     tables.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(
         [
@@ -510,6 +558,9 @@ def write_results(config, selection, evaluated, paths=None):
     )
     pd.DataFrame(splits).to_csv(tables / "temporal_splits.csv", index=False)
     result = evaluated["baseline"]
+    model_path = models_dir / "model.joblib"
+    if model_path.is_relative_to(ROOT):
+        model_path = model_path.relative_to(ROOT)
     text = f"""# Seleção automática — resultados
 
 Candidato selecionado: {selection["variant"]["name"]} ({selection["estimator"]}).
@@ -536,13 +587,13 @@ O teste já foi observado em experiências anteriores: não é um novo teste nun
 visto. Não existem timestamps de publicação dos rótulos BTS; a avaliação é
 cronológica retrospetiva. Maior macro-F1 não garante utilidade operacional.
 
-O pipeline completo está em models/model.joblib. A configuração e os resultados
+O pipeline completo está em `{model_path.as_posix()}`. A configuração e os resultados
 por fold permitem auditar a escolha. A publicação no MLflow identifica os
 candidatos, o critério e a versão vencedora; staging/production seguem a pipeline
 de testes existente. Não se compara automaticamente com execuções históricas
 que usem outros dados ou protocolos de validação.
 """
-    if not extended:
+    if not separate:
         (ROOT / "docs").mkdir(exist_ok=True)
         (ROOT / "docs/baseline-results.md").write_text(text, encoding="utf-8")
     (reports / "summary.md").write_text(text, encoding="utf-8")
