@@ -107,6 +107,44 @@ class ClassifyApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), {"classifications": ["moderate_delay"]})
 
+    def test_extended_model_accepts_base_and_extended_requests(self):
+        import skops.io as sio
+
+        schema = [
+            {"name": "OriginState", "type": "categorical", "request_field": "ORIGIN_STATE_ABR"},
+            {"name": "DistanceGroup", "type": "numeric", "request_field": "DISTANCE_GROUP"},
+        ]
+        complete = flight(ORIGIN_STATE_ABR="NY", DISTANCE_GROUP=4)
+        base_only = flight(Distance=900)
+        columns = [field["name"] for field in schema]
+        historical = flight(OriginState="NY", DistanceGroup="4")
+        training = pd.DataFrame([
+            historical, {**historical, "Distance": 900}, {**historical, "Distance": 200},
+        ])
+        model = make_pipeline(
+            {"name": "extended", "estimator": "LinearSVC", "feature_set": "extended_raw"},
+            {"feature_schema": schema},
+        ).fit(training[BASE_FEATURES + columns], ["severe_delay", "moderate_delay", "on_time"])
+        model = sio.loads(sio.dumps(model), trusted=[
+            "flight_delay.features.build.ExtendedRawFlightFeatures", "numpy.dtype",
+        ])
+        client = create_app(model).test_client()
+
+        with mock.patch.object(model, "predict", wraps=model.predict) as predict:
+            response = self.post({"instances": [base_only, complete]}, client)
+            self.assertEqual(response.status_code, 200)
+            inputs = predict.call_args.args[0]
+            self.assertTrue(inputs.loc[0, columns].isna().all())
+            self.assertEqual(inputs.loc[1, "OriginState"], "NY")
+            self.assertEqual(inputs.loc[1, "DistanceGroup"], 4.0)
+
+        individual = [self.post({"instances": [item]}, client) for item in (base_only, complete)]
+        self.assertTrue(all(item.status_code == 200 for item in individual))
+        self.assertEqual(
+            response.get_json()["classifications"],
+            [item.get_json()["classifications"][0] for item in individual],
+        )
+
     def test_integer_model_output_is_mapped_to_categories(self):
         client = create_app(IntegerOutputModel()).test_client()
         response = self.post({"instances": [flight(), flight(), flight()]}, client)

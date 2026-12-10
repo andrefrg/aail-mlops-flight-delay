@@ -2,15 +2,14 @@
 
 ## Features usadas no treino
 
-Os candidatos usam oito campos disponíveis antes da partida: FlightDate,
+O conjunto base usa oito campos disponíveis antes da partida: FlightDate,
 Reporting_Airline, Origin, Dest, CRSDepTime, CRSArrTime, CRSElapsedTime e Distance.
 O transformador FlightFeatures extrai mês, dia da semana e dia do mês da data,
 converte os horários em horas inteiras e normaliza os campos do voo. Os
 encoders e a imputação aplicáveis são ajustados nas linhas de treino de cada fold.
 
-O código mantém a leitura de modelos históricos treinados com as 18 colunas
-adicionais. Os novos candidatos usam a preparação original. Os mesmos CSV
-versionados no DVC e os Parquet preparados continuam a servir para o treino.
+O treino com `configs/shortv2.json` usa também os campos adicionais declarados
+no manifesto dos Parquets estendidos. O esquema acompanha o modelo até à API.
 
 ## Médias recentes: módulo experimental separado
 
@@ -86,8 +85,7 @@ python -m pytest tests/test_feature_engineering.py tests/test_model_experiments.
 ```
 
 Os testes cobrem valores ausentes, aeroportos desconhecidos, independência do
-batch e serialização skops de modelos com as features originais. Também verificam
-as transformações de rotina necessárias aos modelos históricos. O módulo recente tem
+batch e serialização skops de modelos com as features originais. O módulo recente tem
 casos de eventos futuros/recebidos tarde, exclusão do próprio voo, limites de janela,
 histórico vazio/parcial/desatualizado, offsets, duplicados e atrasos inválidos.
 O workflow de CI inclui estes testes; não foram alterados os jobs de deployment.

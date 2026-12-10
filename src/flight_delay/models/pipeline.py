@@ -11,16 +11,23 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler, OrdinalEncoder
 from sklearn.svm import LinearSVC
 from lightgbm import LGBMClassifier
 
-from flight_delay.features.build import FlightFeatures, categorical_columns, numeric_columns
+from flight_delay.features.build import (
+    ExtendedRawFlightFeatures,
+    FlightFeatures,
+    LEGACY_RAW_ALIASES,
+    categorical_columns,
+    legacy_feature_schema,
+    numeric_columns,
+)
 from flight_delay.models.catboost import CatBoostClassifier
-from flight_delay.models.mlp import TorchMLPClassifier
+from flight_delay.models.mlp import TorchAutoencoderClassifier, TorchMLPClassifier
 
 CLASSES = ["on_time", "moderate_delay", "severe_delay"]
 
 
 def make_pipeline(variant, config):
     feature_set = variant.get("feature_set", "baseline")
-    if feature_set != "baseline":
+    if feature_set not in ("baseline", "extended_raw"):
         raise ValueError(f"Unsupported feature set: {feature_set}")
     if variant["name"] == "majority":
         return Pipeline(
@@ -30,9 +37,16 @@ def make_pipeline(variant, config):
             ]
         )
     estimator = variant.get("estimator", "LogisticRegression")
-    features = FlightFeatures()
     categories = categorical_columns()
     numerics = numeric_columns()
+    features = FlightFeatures()
+    if feature_set == "extended_raw":
+        schema = config.get("feature_schema")
+        if schema is None:
+            schema = legacy_feature_schema(config.get("additional_features", LEGACY_RAW_ALIASES))
+        features = ExtendedRawFlightFeatures(feature_schema=schema)
+        categories += [field["name"] for field in schema if field["type"] == "categorical"]
+        numerics += [field["name"] for field in schema if field["type"] == "numeric"]
     if estimator == "CatBoostClassifier":
         model = CatBoostClassifier(
             cat_features=categories,
@@ -44,14 +58,23 @@ def make_pipeline(variant, config):
             random_seed=config.get("seed", 42),
         )
         return Pipeline([("features", features), ("classifier", model)])
-    if estimator == "TorchMLPClassifier":
-        model = TorchMLPClassifier(
+    if estimator in ("TorchMLPClassifier", "TorchAutoencoderClassifier"):
+        model_class = TorchMLPClassifier
+        options = {}
+        if estimator == "TorchAutoencoderClassifier":
+            model_class = TorchAutoencoderClassifier
+            options = {
+                "pretrain_epochs": variant.get("pretrain_epochs", 5),
+                "numeric_features": len(numerics),
+            }
+        model = model_class(
             hidden_sizes=tuple(variant.get("hidden_sizes", [64, 32])),
             epochs=variant.get("epochs", 10),
             batch_size=variant.get("batch_size", 1024),
             learning_rate=variant.get("learning_rate", 0.001),
             class_weight=variant.get("class_weight"),
             random_state=config.get("seed", 42),
+            **options,
         )
     elif estimator == "LogisticRegression":
         C = float(variant["C"])
