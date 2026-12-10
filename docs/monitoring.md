@@ -16,11 +16,46 @@ regras para API indisponível, falha de escrita, monitor indisponível ou
 desatualizado, excesso de 5xx e p95 elevado. Sem Alertmanager, os estados ficam
 visíveis no Prometheus, sem notificações externas.
 
-O endpoint `/labels` e a tabela de leaderboard existentes mantêm a ligação
-entre previsões e labels recebidas posteriormente. Ainda não são usados para
-calcular performance do modelo, métricas por subgrupo ou drift. Essas extensões
-exigem agregação com cardinalidade controlada e referências temporais; não são
-incluídas nesta fase.
+No deploy de produção, o workflow configura Grafana e Prometheus para escutar
+em todas as interfaces da VM (`0.0.0.0`), sem exigir variáveis de bind no
+GitHub nem versionar o IP. Acede pelo IP da VM nas portas 3000 e 9090. O
+arranque manual mantém `127.0.0.1` por defeito. O Prometheus não tem
+autenticação, por isso protege o acesso exposto com firewall/regras de rede. O
+acesso por túnel SSH continua a funcionar:
+
+```bash
+ssh -L 3000:localhost:3000 -L 9090:localhost:9090 user@vm03-deploy
+```
+
+Com qualidade ativada, a API agrega contagens de previsões e bins de drift na
+SQLite partilhada sem ler o leaderboard histórico completo. A chegada posterior
+de `/labels` procura apenas a linha `(mode, request_id)`, junta labels às
+previsões guardadas e acumula uma matriz de confusão. O mesmo lote é contado uma
+vez; pedidos repetidos são marcados como `duplicate`.
+
+O perfil de referência é gerado a partir da mesma amostra preparada usada pelo
+treino. Contém quantis para features numéricas, categorias conhecidas/top e
+categorias top de companhia e origem. É guardado como artefacto MLflow da run
+do modelo e instalado no volume partilhado pelo workflow de produção. Se estiver
+ausente ou inválido, o serviço continua a responder normalmente e dispara
+`FlightReferenceProfileMissing`.
+Se o artefacto não existir durante o deploy, o downloader limpa um perfil antigo
+e o deploy continua; se não conseguir limpar esse perfil antigo, falha para
+evitar drift contra a versão errada.
+Para anexar um perfil ao modelo já promovido sem retreino, configura
+`MLFLOW_TRACKING_URI` e `MLFLOW_MODEL_NAME`, depois executa
+`uv run --frozen python scripts/build_reference_profile.py --sample data/processed/monthly_sample.parquet --config configs/baseline.json --output data/monitoring/reference.json --model-alias production`.
+O builder filtra a amostra pelo cutoff final do treino (`holdout_start - gap_days`)
+e regista `selection/reference.json` no run apontado pelo alias.
+
+As regras gravadas em Prometheus calculam macro-F1 e recall da classe grave em
+janelas móveis de 6 horas. Os gaps comparam companhia ou origem com o global.
+Os limiares 0.10/0.15 são avisos iniciais; o limiar global de recall tem
+`CALIBRATE` no ficheiro de regras. PSI usa 0.10 como aviso e 0.25 como crítico.
+Os alertas `FlightFeatureDriftHigh` e `FlightFeatureDriftModerate` excluem
+`Month` e `DayOfWeek`: as rondas de avaliação podem incluir meses futuros e
+provocar PSI sazonal elevado por desenho. As métricas e os painéis continuam a
+mostrar estas features; só ficam fora dos dois alertas de PSI.
 
 ## Máquinas
 
