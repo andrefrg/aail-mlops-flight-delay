@@ -19,3 +19,18 @@ stages:
           - end_exclusive
     outs:
       - data/processed
+  prepare_extended_raw:
+    cmd: uv run --frozen python -m flight_delay.data.prepare_extended_raw
+    deps:
+      - data/processed
+      - dataset/flights_2022.csv
+      - dataset/flights_2023.csv
+      - src/flight_delay/data/audit.py
+      - src/flight_delay/data/prepare.py
+      - src/flight_delay/data/prepare_extended_raw.py
+      - uv.lock
+    params:
+      - configs/shortv2.json:
+          - feature_schema
+    outs:
+      - data/processed_extended_raw

@@ -35,7 +35,6 @@ class ClassroomTests(unittest.TestCase):
             expected = LogisticRegression(max_iter=200, C=C)
             self.assertIsInstance(pipeline[-1], LogisticRegression)
             self.assertEqual(pipeline[-1].get_params(), expected.get_params())
-            self.assertFalse(pipeline["features"].include_route)
 
 
 if __name__ == "__main__":

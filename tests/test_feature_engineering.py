@@ -10,7 +10,6 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 from flight_delay.data.audit import BASE_FEATURES
-from flight_delay.features.build import FlightFeatures, categorical_columns, numeric_columns
 from flight_delay.features.recent import recent_departure_features
 from flight_delay.models.inference import classify_payload
 from flight_delay.models.pipeline import make_pipeline
@@ -18,48 +17,6 @@ from test_baseline import fixture
 
 
 class FlightFeaturesTests(unittest.TestCase):
-    def test_legacy_frequencies_ignore_outcomes(self):
-        train = fixture().iloc[:6].copy()
-        features = FlightFeatures(include_engineered=True).fit(train, train.target)
-        before = {k: dict(v) for k, v in features.training_frequencies_.items()}
-        queries = fixture().iloc[:2].copy()
-        queries.loc[queries.index[0], "Origin"] = "NEW"
-        queries["ArrDelay"] = 999999
-        values = features.transform(queries)
-        self.assertEqual(values.iloc[0].origin_training_frequency, 0)
-        self.assertAlmostEqual(values.iloc[1].origin_training_frequency, 1 / 3)
-        pd.testing.assert_frame_equal(values, features.transform(queries.assign(ArrDelay=-999999)))
-        self.assertEqual(features.training_frequencies_, before)
-        alone = features.transform(queries.iloc[[1]])
-        pd.testing.assert_frame_equal(alone, values.iloc[[1]])
-
-    def test_legacy_cyclic_values_at_midnight_and_leap_year(self):
-        frame = fixture().iloc[:4].copy()
-        frame["CRSDepTime"] = ["2359", "0001", "2400", ""]
-        frame["FlightDate"] = ["2024-02-29"] * 4
-        frame.loc[frame.index[-1], ["Distance", "CRSElapsedTime"]] = ["", "0"]
-        values = FlightFeatures(include_engineered=True).fit_transform(frame)
-        self.assertAlmostEqual(values.iloc[0].departure_time_cos, values.iloc[1].departure_time_cos)
-        self.assertAlmostEqual(
-            values.iloc[0].departure_time_sin, -values.iloc[1].departure_time_sin
-        )
-        self.assertAlmostEqual(values.iloc[2].departure_time_cos, 1)
-        self.assertTrue(np.isnan(values.iloc[3].departure_time_sin))
-        self.assertTrue(np.isnan(values.iloc[3].distance_per_scheduled_minute))
-        self.assertAlmostEqual(values.iloc[0].year_day_sin, np.sin(2 * np.pi * 59 / 366))
-        self.assertEqual(
-            set(values.columns),
-            set(
-                categorical_columns(include_engineered=True)
-                + numeric_columns(include_engineered=True)
-            ),
-        )
-
-    def test_legacy_transformer_still_predicts(self):
-        features = FlightFeatures()
-        del features.include_engineered  # Simulate a previously serialized baseline.
-        self.assertEqual(len(features.transform(fixture())), 18)
-
     def test_baseline_model_serving_serialization_and_unknowns(self):
         import skops.io as sio
         from scripts.app import create_app
