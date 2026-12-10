@@ -13,7 +13,7 @@ from sklearn.metrics import f1_score
 from scipy.sparse import csr_matrix
 
 from flight_delay.data.audit import BASE_FEATURES
-from flight_delay.features.build import ADDITIONAL_RAW_FEATURES
+from flight_delay.features.build import LEGACY_RAW_ALIASES as ADDITIONAL_RAW_FEATURES
 from flight_delay.models.inference import prepare_instances
 from flight_delay.models.mlp import RegularizedTorchMLPClassifier
 from flight_delay.models.pipeline import make_pipeline

@@ -25,12 +25,26 @@ dvc push data/processed
 Incluir `dvc.yaml` e o `dvc.lock` gerado no commit. Quando a preparação
 passar a gravar uma nova feature nos Parquet, repetir `dvc repro prepare` e
 `dvc push data/processed` e incluir o novo `dvc.lock` no commit da feature.
-O DVC identifica cada versão pelo hash do conteúdo. Um cálculo que corre
-apenas dentro do modelo fica versionado no código desse modelo.
+O DVC identifica cada versão pelo hash do conteúdo.
 
-Com o lockfile, o Continuous Delivery descarrega e usa os Parquet da versão
-indicada pelo commit. Commits anteriores ao primeiro snapshot continuam a
-descarregar os CSV originais e a prepará-los durante o treino.
+Para acrescentar um campo dos CSV ao treino atual, declara o nome, o tipo
+(`categorical` ou `numeric`) e o campo correspondente no pedido do professor
+em `configs/shortv2.json`, na lista `feature_schema`. A preparação escreve essa
+lista no `manifest.json`. O treino usa o manifesto da versão descarregada e
+guarda o esquema no modelo que a API carrega.
+
+```bash
+dvc pull data/processed dataset/flights_2022.csv.dvc dataset/flights_2023.csv.dvc
+dvc repro --single-item prepare_extended_raw
+dvc push data/processed_extended_raw
+```
+
+Inclui o `dvc.lock` atualizado no mesmo PR. Features calculadas a partir de
+campos já presentes podem ficar na transformação partilhada pelo treino e
+pela API e são versionadas no código do modelo.
+
+O Continuous Delivery descarrega `data/processed_extended_raw` na versão
+indicada pelo `dvc.lock` do commit.
 
 Para reorganizar dados preparados antigos, sem recalcular ou alterar os ficheiros:
 

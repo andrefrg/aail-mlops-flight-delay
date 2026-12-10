@@ -17,6 +17,7 @@ from flight_delay.data.prepare import prepare
 from flight_delay.data.audit import sha256
 from flight_delay.models.training import (
     evaluate_model,
+    load_config,
     read_config,
     train,
     training_paths,
@@ -73,7 +74,7 @@ def main():
     config = read_config(args.config)
     paths = training_paths(config, args.prepared_dir)
     data, models, reports = paths
-    extended = bool(config.get("additional_features"))
+    extended = config.get("feature_set") == "extended_raw"
     has_manifest = (data / "manifest.json").is_file()
     if extended and (args.force_prepare or not has_manifest):
         parser.error(
@@ -171,6 +172,7 @@ def main():
                     result if args.phase in ["all", "evaluate", "register"] else None,
                 )
             )
+            config = load_config(args.config, data)
             log_candidate_runs(mlflow, reports, config, selection, execution_type)
             if extended:
                 mlflow.log_dict(config, "selection/resolved_config.json")

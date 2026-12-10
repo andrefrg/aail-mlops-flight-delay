@@ -3,7 +3,9 @@
 import pandas as pd
 
 from flight_delay.data.audit import BASE_FEATURES
-from flight_delay.features.build import LEADERBOARD_INPUT_NAMES, FlightFeatures, serving_frame
+from flight_delay.features.build import (
+    LEADERBOARD_INPUT_NAMES, ExtendedRawFlightFeatures, FlightFeatures, serving_frame,
+)
 from flight_delay.models.pipeline import CLASSES
 
 
@@ -24,10 +26,8 @@ def prepare_instances(instances, model=None):
     frame = serving_frame(records)
     FlightFeatures().transform(frame)
     transformer = getattr(model, "named_steps", {}).get("features")
-    additional = list(getattr(transformer, "additional_features", ()))
-    if additional:
-        # Keep provided raw values and let the fitted transformer handle missing categories.
-        frame[additional] = records.reindex(columns=additional).astype("string")
+    if isinstance(transformer, ExtendedRawFlightFeatures):
+        frame = pd.concat([frame, transformer.raw_inputs(records)], axis=1)
     return frame
 
 

@@ -110,7 +110,7 @@ class BaselineTests(unittest.TestCase):
 
     def test_outcomes_cannot_change_features(self):
         data = fixture()
-        builder = FlightFeatures(include_route=True)
+        builder = FlightFeatures()
         original = builder.transform(data)
         data["ArrDelay"] = "999999"
         data["DepDelay"] = "-999"

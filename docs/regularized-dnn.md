@@ -11,9 +11,10 @@ não demonstra que ultrapassem os modelos existentes ou a produção.
 | regularized_dnn_compact | 128, 64, 32 | 0.0003 | 0.20 | 0.0001 |
 
 Todas têm até **60 épocas**, batches de **512**, pesos de classe calculados só
-no treino interno e seed 42. A configuração principal `shortv2.json` mantém os
-nove candidatos anteriores e acrescenta os três novos, além da referência
-maioritária criada pelo treino. Não há alteração do critério de promoção.
+no treino interno e seed 42. A configuração atualmente usada pelo treino, `short.json`, mantém os
+sete candidatos anteriores e acrescenta os três novos. `shortv2.json` mantém os
+nove anteriores e inclui também as três variantes, para experiências extended.
+A referência maioritária é criada pelo treino. Não há alteração do critério de promoção.
 
 ## Early stopping sem usar a validação exterior
 
@@ -51,13 +52,13 @@ absoluta de 0.001 de macro-F1, equivalente a 0.1 pontos percentuais.
 
 ## Executar e consultar resultados
 
-As três variantes estão em `configs/shortv2.json`, juntamente com os candidatos
-que já existiam. Para usar a entrada de treino existente, com os dados extended
-previamente preparados e o ambiente do projeto instalado:
+As três variantes estão em `configs/short.json` e `configs/shortv2.json`.
+Para usar a configuração atual da equipa, com os Parquets base previamente
+recuperados pelo DVC e o ambiente do projeto instalado:
 
 ```bash
 uv run --frozen python train.py --phase train \
-  --config configs/shortv2.json --no-tracking
+  --config configs/short.json --no-tracking
 ```
 
 Este comando compara os candidatos nos folds e guarda o vencedor local sem
@@ -92,9 +93,9 @@ O treino usa PyTorch CPU. Só arrays NumPy de pesos, biases e metadados simples
 são guardados. `predict()` usa camadas densas e ReLU, sem dropout, tal como o
 checkpoint em avaliação. O registo skops inclui o novo tipo permitido.
 
-O contrato de inferência e as features não foram alterados. Em particular,
-a passagem dos campos extended pela API é uma questão de integração preexistente,
-a confirmar com os responsáveis, sem a modificar neste trabalho.
+O contrato de inferência e as features não são alterados por este modelo.
+A branch incorpora as correções de schema e de API que já foram integradas pelos
+colegas na main; a comparação atual usa os oito inputs de short.json.
 
 ## Verificação do modelo
 

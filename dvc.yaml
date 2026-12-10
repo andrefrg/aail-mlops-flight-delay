@@ -28,7 +28,9 @@ stages:
       - src/flight_delay/data/audit.py
       - src/flight_delay/data/prepare.py
       - src/flight_delay/data/prepare_extended_raw.py
-      - src/flight_delay/features/build.py
       - uv.lock
+    params:
+      - configs/shortv2.json:
+          - feature_schema
     outs:
       - data/processed_extended_raw

@@ -16,10 +16,11 @@ from sklearn.svm import LinearSVC
 from lightgbm import LGBMClassifier
 
 from flight_delay.features.build import (
-    ADDITIONAL_RAW_FEATURES,
     ExtendedRawFlightFeatures,
     FlightFeatures,
+    LEGACY_RAW_ALIASES,
     categorical_columns,
+    legacy_feature_schema,
     numeric_columns,
 )
 from flight_delay.models.catboost import CatBoostClassifier
@@ -44,15 +45,16 @@ def make_pipeline(variant, config):
             ]
         )
     estimator = variant.get("estimator", "LogisticRegression")
-    extended = feature_set == "extended_raw"
     categories = categorical_columns()
-    if extended:
-        additional = config.get("additional_features", ADDITIONAL_RAW_FEATURES)
-        features = ExtendedRawFlightFeatures(additional)
-        categories += additional
-    else:
-        features = FlightFeatures()
     numerics = numeric_columns()
+    features = FlightFeatures()
+    if feature_set == "extended_raw":
+        schema = config.get("feature_schema")
+        if schema is None:
+            schema = legacy_feature_schema(config.get("additional_features", LEGACY_RAW_ALIASES))
+        features = ExtendedRawFlightFeatures(feature_schema=schema)
+        categories += [field["name"] for field in schema if field["type"] == "categorical"]
+        numerics += [field["name"] for field in schema if field["type"] == "numeric"]
     if estimator == "CatBoostClassifier":
         model = CatBoostClassifier(
             cat_features=categories,

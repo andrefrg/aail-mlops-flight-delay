@@ -17,12 +17,13 @@
     "CRSElapsedTime",
     "Distance"
   ],
-  "additional_features": [
-    "Flight_Number_Reporting_Airline",
-    "OriginState",
-    "DestState",
-    "OriginCityMarketID",
-    "DestCityMarketID"
+  "feature_set": "extended_raw",
+  "feature_schema": [
+    {"name": "Flight_Number_Reporting_Airline", "type": "categorical", "request_field": "OP_CARRIER_FL_NUM"},
+    {"name": "OriginState", "type": "categorical", "request_field": "ORIGIN_STATE_ABR"},
+    {"name": "DestState", "type": "categorical", "request_field": "DEST_STATE_ABR"},
+    {"name": "OriginCityMarketID", "type": "categorical", "request_field": "ORIGIN_CITY_MARKET_ID"},
+    {"name": "DestCityMarketID", "type": "categorical", "request_field": "DEST_CITY_MARKET_ID"}
   ],
   "prepared_dir": "data/processed_extended_raw",
   "validation_start": "2023-01-01",

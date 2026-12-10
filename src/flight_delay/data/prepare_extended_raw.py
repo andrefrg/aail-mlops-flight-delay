@@ -7,19 +7,18 @@ import tempfile
 
 import pandas as pd
 
-from flight_delay.data.audit import sha256
+from flight_delay.data.audit import PROJECT_ROOT, sha256
 from flight_delay.data.prepare import write_json
-from flight_delay.features.build import ADDITIONAL_RAW_FEATURES
 
 
-def extract_raw_columns(data_dir, sources, target, chunksize):
+def extract_raw_columns(data_dir, sources, target, chunksize, columns):
     target.mkdir()
     for source in sources:
         path = data_dir / source["file"]
         before = path.stat()
         rows = 0
         with pd.read_csv(
-            path, usecols=ADDITIONAL_RAW_FEATURES, dtype=str,
+            path, usecols=columns, dtype=str,
             keep_default_na=False, na_filter=False, chunksize=chunksize,
         ) as chunks:
             for block, frame in enumerate(chunks):
@@ -36,7 +35,7 @@ def extract_raw_columns(data_dir, sources, target, chunksize):
         print(f"Extracted raw columns from {path.name}", flush=True)
 
 
-def append_raw_columns(frame, extracted, chunksize):
+def append_raw_columns(frame, extracted, chunksize, columns):
     # The base preparation encodes the CSV year and zero-based row position in row_id.
     row_id = frame["row_id"].astype("int64")
     year = row_id // 100_000_000
@@ -47,14 +46,18 @@ def append_raw_columns(frame, extracted, chunksize):
         selected = raw.iloc[(positions % chunksize).to_numpy()].set_axis(positions.index)
         blocks.append(selected)
     if blocks:
-        frame[ADDITIONAL_RAW_FEATURES] = pd.concat(blocks).reindex(frame.index)
+        frame[columns] = pd.concat(blocks).reindex(index=frame.index, columns=columns)
     else:
-        for column in ADDITIONAL_RAW_FEATURES:
+        for column in columns:
             frame[column] = pd.Series(dtype=str)
     return frame
 
 
-def prepare_extended_raw(source, output, data_dir, chunksize=100_000):
+def prepare_extended_raw(source, output, data_dir, chunksize=100_000, *, feature_schema=None):
+    if feature_schema is None:
+        config = json.loads((PROJECT_ROOT / "configs/shortv2.json").read_text(encoding="utf-8"))
+        feature_schema = config["feature_schema"]
+    columns = [field["name"] for field in feature_schema]
     source, output, data_dir = (Path(path).resolve() for path in (source, output, data_dir))
     for dependency in (source, data_dir):
         if output == dependency or dependency in output.parents or output in dependency.parents:
@@ -78,13 +81,13 @@ def prepare_extended_raw(source, output, data_dir, chunksize=100_000):
     with tempfile.TemporaryDirectory(prefix="prepare-extended-raw-", dir=output.parent) as tmp:
         extracted = Path(tmp) / "raw"
         stage = Path(tmp) / "dataset"
-        extract_raw_columns(data_dir, manifest["sources"], extracted, chunksize)
+        extract_raw_columns(data_dir, manifest["sources"], extracted, chunksize, columns)
         for path in paths:
-            frame = append_raw_columns(pd.read_parquet(path), extracted, chunksize)
+            frame = append_raw_columns(pd.read_parquet(path), extracted, chunksize, columns)
             destination = stage / path.relative_to(source)
             destination.parent.mkdir(parents=True, exist_ok=True)
             frame.to_parquet(destination, index=False)
-        manifest["additional_raw_features"] = ADDITIONAL_RAW_FEATURES
+        manifest["feature_schema"] = feature_schema
         manifest["base_manifest_sha256"] = sha256(manifest_path)
         write_json(stage / "manifest.json", manifest)
         stage.rename(output)
