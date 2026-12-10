@@ -10,8 +10,8 @@ import joblib
 import numpy as np
 from flask import Flask, g, jsonify, request
 from werkzeug.exceptions import HTTPException
-from flight_delay.leaderboard import batch_key, store_batch
-from flight_delay.models.inference import prepare_instances
+from flight_delay.leaderboard import LeaderboardDelayHistory, batch_key, store_batch
+from flight_delay.models.inference import predict_instances, prepare_instances, previous_day_transformer
 from flight_delay.monitoring import quality, store as monitoring
 
 
@@ -167,6 +167,7 @@ def create_app(model=None, max_batch_size=None):
     @app.before_request
     def _start_timer():
         g.start = time.perf_counter()
+        g.received_at_ns = time.time_ns()
         g.request_id = uuid.uuid4().hex[:8]
 
     @app.after_request
@@ -231,10 +232,20 @@ def create_app(model=None, max_batch_size=None):
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         canonical_frame = frame
+        key = batch_key(payload)
+        history = None
+        if key is not None and previous_day_transformer(current_model) is not None:
+            try:
+                history = LeaderboardDelayHistory(
+                    app.config["LEADERBOARD_DB_PATH"], key[0],
+                    canonical_frame["FlightDate"].unique(), g.received_at_ns,
+                )
+            except (OSError, sqlite3.Error):
+                LOGGER.exception("Unable to read previous-day outcomes; predicting without history")
 
         try:
             frame = _build_frame(frame, current_model)
-            raw = np.asarray(current_model.predict(frame))
+            raw = np.asarray(predict_instances(current_model, frame, history))
         except Exception:
             LOGGER.exception("Model prediction failed (n=%d)", len(instances))
             return jsonify({"error": "Model prediction failed."}), 500
@@ -256,7 +267,6 @@ def create_app(model=None, max_batch_size=None):
             )
             return jsonify({"error": "Model returned an invalid category."}), 500
 
-        key = batch_key(payload)
         if key is not None:
             try:
                 store_batch(
@@ -309,7 +319,10 @@ def create_app(model=None, max_batch_size=None):
             return jsonify({"error": "Expected one outcome object per label."}), 400
 
         try:
-            store_batch(app.config["LEADERBOARD_DB_PATH"], key, labels=labels, outcomes=outcomes)
+            store_batch(
+                app.config["LEADERBOARD_DB_PATH"], key, labels=labels, outcomes=outcomes,
+                received_at_ns=g.received_at_ns,
+            )
         except (OSError, sqlite3.Error):
             LOGGER.exception("Unable to store leaderboard labels")
 

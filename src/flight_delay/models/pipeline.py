@@ -23,19 +23,24 @@ from flight_delay.features.build import (
     legacy_feature_schema,
     numeric_columns,
 )
+from flight_delay.features.history import (
+    HistoricalFlightFeatures, PRESSURE_COLUMNS, PreviousDayRiskFeatures, RISK_COLUMNS,
+)
 from flight_delay.models.catboost import CatBoostClassifier
 from flight_delay.models.mlp import (
     RegularizedTorchMLPClassifier,
     TorchAutoencoderClassifier,
     TorchMLPClassifier,
 )
+from flight_delay.models.ordinal import OrdinalLGBMClassifier
 
 CLASSES = ["on_time", "moderate_delay", "severe_delay"]
+HISTORY_FEATURE_SETS = ("schedule_pressure", "historical_risk", "historical_context")
 
 
 def make_pipeline(variant, config):
     feature_set = variant.get("feature_set", "baseline")
-    if feature_set not in ("baseline", "extended_raw"):
+    if feature_set not in ("baseline", "extended_raw", *HISTORY_FEATURE_SETS):
         raise ValueError(f"Unsupported feature set: {feature_set}")
     if variant["name"] == "majority":
         return Pipeline(
@@ -47,7 +52,22 @@ def make_pipeline(variant, config):
     estimator = variant.get("estimator", "LogisticRegression")
     categories = categorical_columns()
     numerics = numeric_columns()
+    historical_numerics = []
     features = FlightFeatures()
+    if feature_set in HISTORY_FEATURE_SETS:
+        pressure = feature_set != "historical_risk"
+        risk = feature_set != "schedule_pressure"
+        history_options = dict(config["history"])
+        risk_window = history_options.pop("risk_window", "monthly")
+        if risk_window == "previous_day" and feature_set == "historical_risk":
+            features = PreviousDayRiskFeatures(**history_options)
+        elif risk_window == "monthly":
+            features = HistoricalFlightFeatures(pressure=pressure, risk=risk, **history_options)
+        else:
+            raise ValueError(f"Unsupported risk window {risk_window!r} for {feature_set}")
+        historical_numerics = list(PRESSURE_COLUMNS if pressure else ()) + list(
+            RISK_COLUMNS if risk else ()
+        )
     if feature_set == "extended_raw":
         schema = config.get("feature_schema")
         if schema is None:
@@ -90,7 +110,7 @@ def make_pipeline(variant, config):
             model_class = TorchAutoencoderClassifier
             options = {
                 "pretrain_epochs": variant.get("pretrain_epochs", 5),
-                "numeric_features": len(numerics),
+                "numeric_features": len(numerics) + len(historical_numerics),
             }
         model = model_class(
             hidden_sizes=tuple(variant.get("hidden_sizes", [64, 32])),
@@ -134,7 +154,9 @@ def make_pipeline(variant, config):
             random_state=config.get("seed", 42),
         )
     elif estimator == "HistGradientBoostingClassifier":
-        categorical_mask = [True] * len(categories) + [False] * len(numerics)
+        categorical_mask = [True] * len(categories) + [False] * (
+            len(numerics) + len(historical_numerics)
+        )
         model = HistGradientBoostingClassifier(
             max_iter=variant.get("max_iter", 200),
             max_depth=variant.get("max_depth", 8),
@@ -144,8 +166,9 @@ def make_pipeline(variant, config):
             early_stopping=False,
             random_state=config.get("seed", 42),
         )
-    elif estimator == "LGBMClassifier":
-        model = LGBMClassifier(
+    elif estimator in ("LGBMClassifier", "OrdinalLGBMClassifier"):
+        model_class = OrdinalLGBMClassifier if estimator == "OrdinalLGBMClassifier" else LGBMClassifier
+        model = model_class(
             n_estimators=variant.get("n_estimators", 300),
             num_leaves=variant.get("num_leaves", 31),
             learning_rate=variant.get("learning_rate", 0.05),
@@ -169,32 +192,35 @@ def make_pipeline(variant, config):
                     ),
                     categories,
                 ),
-                ("numeric", "passthrough", numerics),  # HistGB lida com NaN nativamente
+                ("numeric", "passthrough", numerics + historical_numerics),
             ],
             remainder="drop",
         )
     else:
-        encoding = ColumnTransformer(
-            [
-                (
-                    "categorical",
-                    OneHotEncoder(handle_unknown="ignore", sparse_output=True, dtype=np.float64),
-                    categories,
+        transforms = [
+            (
+                "categorical",
+                OneHotEncoder(handle_unknown="ignore", sparse_output=True, dtype=np.float64),
+                categories,
+            ),
+            (
+                "numeric",
+                Pipeline(
+                    [
+                        ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
+                        ("scale", StandardScaler()),
+                    ]
                 ),
-                (
-                    "numeric",
-                    Pipeline(
-                        [
-                            ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
-                            ("scale", StandardScaler()),
-                        ]
-                    ),
-                    numerics,
-                ),
-            ],
-            sparse_threshold=1.0,
-            remainder="drop",
-        )
+                numerics,
+            ),
+        ]
+        if historical_numerics:
+            transforms.append((
+                "history",
+                SimpleImputer(strategy="constant", fill_value=-1, keep_empty_features=True),
+                historical_numerics,
+            ))
+        encoding = ColumnTransformer(transforms, sparse_threshold=1.0, remainder="drop")
     return Pipeline(
         [
             ("features", features),

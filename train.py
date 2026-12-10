@@ -133,7 +133,7 @@ def main():
                     }
                 )
         elif args.phase in ["all", "train"]:
-            selection = train(args.config, retrain=args.retrain, prepared_dir=data)
+            selection = train(args.config, retrain=args.retrain, prepared_dir=data, data_dir=args.data_dir)
         else:
             selection = json.loads((models / "selection.json").read_text())
         if mlflow is not None:

@@ -105,7 +105,7 @@ jobs:
             --mount "type=bind,src=$GITHUB_WORKSPACE/data/processed,dst=/app/data/processed,readonly" \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
             -e MLFLOW_MODEL_NAME -e MLFLOW_EXPERIMENT_NAME -e COMMIT_SHA \
-            "$IMAGE_PREFIX/training:$IMAGE_COMMIT" --config configs/short.json
+            "$IMAGE_PREFIX/training:$IMAGE_COMMIT" --config configs/historical_context.json
 
       - name: Obter imagem da API
         id: serving

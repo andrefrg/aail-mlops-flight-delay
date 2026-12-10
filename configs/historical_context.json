@@ -1,0 +1,101 @@
+{
+  "seed": 42,
+  "years": [
+    2022,
+    2023
+  ],
+  "chunksize": 100000,
+  "sample_per_month": 30000,
+  "gap_days": 7,
+  "features": [
+    "FlightDate",
+    "Reporting_Airline",
+    "Origin",
+    "Dest",
+    "CRSDepTime",
+    "CRSArrTime",
+    "CRSElapsedTime",
+    "Distance"
+  ],
+  "validation_start": "2023-01-01",
+  "holdout_start": "2023-07-01",
+  "end_exclusive": "2024-01-01",
+  "history": {
+    "risk_window": "previous_day",
+    "prior_strength": 100
+  },
+  "folds": [
+    {
+      "name": "2022_Q4",
+      "validation_start": "2022-10-01",
+      "validation_end": "2023-01-01"
+    },
+    {
+      "name": "2023_Q1",
+      "validation_start": "2023-01-01",
+      "validation_end": "2023-04-01"
+    },
+    {
+      "name": "2023_Q2",
+      "validation_start": "2023-04-01",
+      "validation_end": "2023-07-01"
+    }
+  ],
+  "variants": [
+    {
+      "name": "lightgbm_baseline",
+      "estimator": "LGBMClassifier",
+      "feature_set": "baseline"
+    },
+    {
+      "name": "lightgbm_risk",
+      "estimator": "LGBMClassifier",
+      "feature_set": "historical_risk"
+    },
+    {
+      "name": "lightgbm_risk_weighted",
+      "estimator": "LGBMClassifier",
+      "feature_set": "historical_risk",
+      "class_weight": {
+        "on_time": 1,
+        "moderate_delay": 1.5,
+        "severe_delay": 2.5
+      }
+    },
+    {
+      "name": "catboost_risk",
+      "estimator": "CatBoostClassifier",
+      "feature_set": "historical_risk"
+    },
+    {
+      "name": "ordinal_lightgbm_risk",
+      "estimator": "OrdinalLGBMClassifier",
+      "feature_set": "historical_risk"
+    },
+    {
+      "name": "balanced_forest_deeper",
+      "estimator": "RandomForestClassifier",
+      "feature_set": "baseline",
+      "n_estimators": 80,
+      "max_depth": 24,
+      "min_samples_leaf": 30,
+      "class_weight": "balanced_subsample"
+    },
+    {
+      "name": "balanced_forest_deeper_risk",
+      "estimator": "RandomForestClassifier",
+      "feature_set": "historical_risk",
+      "n_estimators": 80,
+      "max_depth": 24,
+      "min_samples_leaf": 30,
+      "class_weight": "balanced_subsample"
+    },
+    {
+      "name": "balanced_linear_svc",
+      "estimator": "LinearSVC",
+      "C": 0.1,
+      "class_weight": "balanced"
+    }
+  ],
+  "selection_metric": "mean_validation_macro_f1"
+}

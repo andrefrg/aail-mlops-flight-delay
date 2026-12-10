@@ -1,5 +1,41 @@
 # Features adicionais e disponibilidade na previsão
 
+## Experiência com risco histórico
+
+`configs/historical_context.json` compara o LightGBM base com o LightGBM
+com risco histórico. Inclui LightGBM com pesos de classe, CatBoost, LightGBM
+ordinal (`ArrDelay >= 15` e `ArrDelay >= 60`), Random Forest mais profunda e
+LinearSVC. Usa os mesmos folds e os mesmos oito campos no pedido.
+
+```bash
+python train.py --phase train --config configs/historical_context.json --no-tracking
+```
+
+O treino lê o histórico diário dos Parquets preparados completos.
+Os resultados ficam em `reports/generated/historical_context` e o modelo em
+`models/historical_context`. A configuração de treino por omissão continua a
+ser `configs/short.json`.
+
+- **Risco** usa as taxas de atrasos de 15 a menos de 60 minutos e de 60 minutos
+  ou mais. Calcula as duas taxas para cada companhia, rota direcional, aeroporto
+  de origem e aeroporto de destino, além das taxas e da contagem da combinação
+  companhia × rota. As taxas por grupo são suavizadas com a média global.
+  Quando falta histórico da combinação, usam-se as taxas da rota, da companhia
+  ou a média global.
+- Cada voo usa exclusivamente os resultados da data de serviço imediatamente
+  anterior. As taxas de referência para grupos raros também são desse dia.
+  Quando esse dia não tem histórico, as taxas ficam em falta e a contagem fica
+  a zero. Os voos mantêm-se no treino e na avaliação.
+- A validação reproduz esta regra dia a dia a partir dos Parquets, assumindo
+  que os resultados do dia anterior estavam disponíveis. Os dados BTS não
+  trazem timestamps de publicação.
+- Na API, os resultados recebidos em `/labels` são associados por
+  `(mode, request_id)` e por posição aos voos do respetivo lote. Cada
+  `/classify` com um lote identificado usa os resultados do dia anterior
+  desse mesmo modo disponíveis quando o pedido chegou. Sem cobertura, as
+  taxas ficam em falta e a contagem fica a zero. Os lotes antigos sem registo
+  do instante de receção entram no histórico quando voltam a receber labels.
+
 ## Features usadas no treino
 
 O conjunto base usa oito campos disponíveis antes da partida: FlightDate,
