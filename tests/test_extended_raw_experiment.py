@@ -20,6 +20,7 @@ def test_extended_raw_dataset_and_training(tmp_path, monkeypatch):
     short = training.read_config(ROOT / "configs/short.json")
     assert [v["name"] for v in config["variants"][:-2]] == [
         v["name"] for v in short["variants"]
+        if v["estimator"] != "RegularizedTorchMLPClassifier"
     ]
     assert all(v["feature_set"] == "extended_raw" for v in config["variants"])
     config["folds"] = [
