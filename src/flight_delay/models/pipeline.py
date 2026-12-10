@@ -98,7 +98,7 @@ def make_pipeline(variant, config):
             batch_size=variant.get("batch_size", 1024),
             learning_rate=variant.get("learning_rate", 0.001),
             class_weight=variant.get("class_weight"),
-            random_state=config.get("seed", 42),
+            random_state=variant.get("random_state", config.get("seed", 42)),
             **options,
         )
     elif estimator == "LogisticRegression":
