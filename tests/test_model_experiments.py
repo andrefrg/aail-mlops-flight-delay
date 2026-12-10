@@ -47,8 +47,14 @@ class ExperimentTests(unittest.TestCase):
 
     def test_custom_candidate_parameters_are_used(self):
         for estimator in ["RandomForestClassifier", "ExtraTreesClassifier"]:
-            variant = {"name": "custom", "estimator": estimator, "n_estimators": 3,
-                       "max_depth": 4, "min_samples_leaf": 2, "n_jobs": 1}
+            variant = {
+                "name": "custom",
+                "estimator": estimator,
+                "n_estimators": 3,
+                "max_depth": 4,
+                "min_samples_leaf": 2,
+                "n_jobs": 1,
+            }
             model = build_model("custom", seed=17, variant=variant)[-1]
             self.assertEqual(model.n_estimators, 3)
             self.assertEqual(model.max_depth, 4)
@@ -60,8 +66,13 @@ class ExperimentTests(unittest.TestCase):
         frame = fixture()
         for estimator in ["ExtraTreesClassifier", "LinearSVC"]:
             with self.subTest(estimator=estimator):
-                variant = {"name": "new", "estimator": estimator, "n_estimators": 3,
-                           "min_samples_leaf": 1, "n_jobs": 1}
+                variant = {
+                    "name": "new",
+                    "estimator": estimator,
+                    "n_estimators": 3,
+                    "min_samples_leaf": 1,
+                    "n_jobs": 1,
+                }
                 model = make_pipeline(variant, {"seed": 42}).fit(frame[BASE_FEATURES], frame.target)
                 saved = sio.dumps(model)
                 trusted = ["flight_delay.features.build.FlightFeatures", "numpy.dtype"]
@@ -130,6 +141,7 @@ class ExperimentTests(unittest.TestCase):
 def test_catboost_and_mlp_load_from_registry_alias(tmp_path):
     import mlflow
     import mlflow.sklearn
+    from flight_delay.models.training import fit as fit_temporally, read_config
 
     frame = fixture()
     future = frame[BASE_FEATURES].iloc[:5].copy()
@@ -146,8 +158,25 @@ def test_catboost_and_mlp_load_from_registry_alias(tmp_path):
         experiment_id = client.create_experiment("local-validation", artifact_root)
         config = json.loads((ROOT / "configs/baseline.json").read_text())
         variants = {variant["name"]: variant for variant in config["variants"]}
-        for name in ["baseline_catboost_balanced", "baseline_torch_mlp"]:
-            candidate = make_pipeline(variants[name], config).fit(frame[BASE_FEATURES], frame.target)
+        active = read_config(ROOT / "configs/short.json")
+        regularized = next(
+            v for v in active["variants"] if v["estimator"] == "RegularizedTorchMLPClassifier"
+        )
+        variants[regularized["name"]] = {
+            **regularized,
+            "hidden_sizes": [12, 6],
+            "epochs": 4,
+            "batch_size": 8,
+            "patience": 1,
+            "min_delta": 2.0,
+        }
+        for name in ["baseline_catboost_balanced", "baseline_torch_mlp", regularized["name"]]:
+            candidate = make_pipeline(variants[name], config)
+            if name == regularized["name"]:
+                fit_temporally(candidate, frame)
+                assert candidate[-1].n_iter_ == 2
+            else:
+                candidate.fit(frame[BASE_FEATURES], frame.target)
             with mlflow.start_run(experiment_id=experiment_id):
                 info = log_selected_model(mlflow, candidate, ROOT / "src/flight_delay")
             registered = mlflow.register_model(info.model_uri, "local-voos-model")
@@ -156,11 +185,23 @@ def test_catboost_and_mlp_load_from_registry_alias(tmp_path):
                 "os.environ", MLFLOW_MODEL_NAME="local-voos-model", MODEL_ALIAS="staging"
             ):
                 restored = load_model()
-            response = create_app(model=restored).test_client().post(
-                "/classify", json={"instances": json.loads(future.to_json(orient="records"))}
+            response = (
+                create_app(model=restored)
+                .test_client()
+                .post("/classify", json={"instances": json.loads(future.to_json(orient="records"))})
             )
             assert response.status_code == 200
             assert response.get_json()["classifications"] == candidate.predict(future).tolist()
+            if name == regularized["name"]:
+                # Production pins a numeric version instead of a movable alias.
+                with patch.dict(
+                    "os.environ",
+                    MLFLOW_MODEL_NAME="local-voos-model",
+                    MLFLOW_MODEL_VERSION=str(registered.version),
+                    MODEL_ALIAS="",
+                ):
+                    production = load_model()
+                np.testing.assert_array_equal(production.predict(future), candidate.predict(future))
     finally:
         mlflow.set_tracking_uri(previous_tracking)
         mlflow.set_registry_uri(previous_registry)
