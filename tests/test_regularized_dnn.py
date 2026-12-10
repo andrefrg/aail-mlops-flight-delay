@@ -145,12 +145,13 @@ def test_invalid_network_parameters(parameter, value):
         )
 
 
-def test_network_serialization_and_existing_api_contract(tmp_path):
+@pytest.mark.parametrize("class_weight", ["balanced", "sqrt_balanced", None])
+def test_network_serialization_and_existing_api_contract(tmp_path, class_weight):
     import skops.io as sio
 
     frame = flights()
     config = {"seed": 42}
-    v = variant()
+    v = variant(class_weight=class_weight)
     model = make_pipeline(v, config)
     training.fit(model, frame)
     future = frame.drop(columns="target").iloc[:3].copy()
@@ -193,15 +194,66 @@ def test_network_serialization_and_existing_api_contract(tmp_path):
     assert trusted[-1] in logged["skops_trusted_types"]
 
 
-def test_configs_include_three_regularized_candidates():
+def test_configs_include_controlled_compact_experiments():
     config = training.read_config(ROOT / "configs/short.json")
     new = [v for v in config["variants"] if v["estimator"] == "RegularizedTorchMLPClassifier"]
-    assert len(new) == 3 and len({tuple(v["hidden_sizes"]) for v in new}) == 3
+    assert len(new) == 11
+    assert len({v["name"] for v in config["variants"]}) == 18
     assert all(v["epochs"] == 60 and v["patience"] == 8 for v in new)
+    compact = [v for v in new if tuple(v["hidden_sizes"]) == (128, 64, 32)]
+    small = [v for v in new if tuple(v["hidden_sizes"]) == (64, 32)]
+    assert {v["class_weight"] for v in compact} == {"balanced", "sqrt_balanced", None}
+    assert {(v["class_weight"], v["weight_decay"]) for v in small} == {
+        (weight, decay)
+        for weight in ("balanced", "sqrt_balanced", None)
+        for decay in (0.0001, 0.001)
+    }
+    for v in compact + small:
+        assert v["learning_rate"] == 0.0003
+        assert v["dropout"] == 0.2
+        assert v["batch_size"] == 512
     for v in new:
         model = make_pipeline(v, config)
         assert model[-1].dropout == v["dropout"]
         assert model[-1].weight_decay == v["weight_decay"]
+        assert model[-1].class_weight == v["class_weight"]
+
+
+@pytest.mark.parametrize("class_weight", ["balanced", "sqrt_balanced", None])
+def test_class_weights_use_inner_training_counts_only(class_weight):
+    frame = flights()
+    frame["target"] = ["on_time"] * 60 + ["moderate_delay"] * 20 + ["severe_delay"] * 40
+    model = make_pipeline(variant(class_weight=class_weight, epochs=2), {"seed": 42})
+    training.fit(model, frame)
+    classifier = model[-1]
+    counts = {"on_time": 60, "moderate_delay": 20, "severe_delay": 15}
+    expected = np.array([95 / (3 * counts[c]) for c in classifier.classes_])
+    if class_weight == "sqrt_balanced":
+        expected = np.sqrt(expected)
+    elif class_weight is None:
+        expected = np.ones(3)
+    np.testing.assert_allclose(classifier.class_weights_, expected)
+    # Changing stopping/gap labels must never alter training class weights.
+    frame.loc[95:, "target"] = "on_time"
+    repeat = clone(model)
+    training.fit(repeat, frame)
+    np.testing.assert_array_equal(repeat[-1].class_weights_, classifier.class_weights_)
+
+
+def test_dnn_seed_override_keeps_preparation_seed_unchanged():
+    config = {"seed": 42}
+    original = make_pipeline(variant(), config)
+    changed = make_pipeline(variant(random_state=17), config)
+    assert original[-1].random_state == 42
+    assert changed[-1].random_state == 17
+    assert config["seed"] == 42
+    frame = flights()
+    training.fit(changed, frame)
+    repeat = clone(changed)
+    training.fit(repeat, frame)
+    assert changed[-1].history_ == repeat[-1].history_
+    for a, b in zip(changed[-1].weights_, repeat[-1].weights_):
+        np.testing.assert_array_equal(a, b)
 
 
 def test_training_entrypoint_keeps_outer_validation_separate_and_exports_curves(
@@ -211,7 +263,7 @@ def test_training_entrypoint_keeps_outer_validation_separate_and_exports_curves(
     from flight_delay.data.prepare import prepare
 
     config = training.read_config(ROOT / "configs/short.json")
-    config["variants"] = [variant(epochs=4, patience=1)]
+    config["variants"] = [variant(epochs=4, patience=1, class_weight="sqrt_balanced")]
     config["folds"] = [
         {"name": "outer", "validation_start": "2023-01-01", "validation_end": "2023-02-01"}
     ]

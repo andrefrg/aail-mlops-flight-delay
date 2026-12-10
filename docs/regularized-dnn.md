@@ -1,6 +1,6 @@
 # Redes profundas regularizadas
 
-Três novos candidatos `RegularizedTorchMLPClassifier` usam dropout, AdamW com
+Os candidatos `RegularizedTorchMLPClassifier` usam dropout, AdamW com
 weight decay e early stopping temporal. São hipóteses de melhoria; a implementação
 não demonstra que ultrapassem os modelos existentes ou a produção.
 
@@ -12,9 +12,62 @@ não demonstra que ultrapassem os modelos existentes ou a produção.
 
 Todas têm até **60 épocas**, batches de **512**, pesos de classe calculados só
 no treino interno e seed 42. A configuração atualmente usada pelo treino, `short.json`, mantém os
-sete candidatos anteriores e acrescenta os três novos. São dez candidatos mais
+sete candidatos não neuronais e as três DNNs originais, e acrescenta oito experiências
+da compacta. São dezoito candidatos mais
 a referência maioritária criada pelo treino. Os oito inputs e os Parquet base
 são os que a pipeline atual da equipa já utiliza. Não há alteração do critério de promoção.
+
+## Experiências da compacta
+
+Na execução MLflow `d8ba5d8ea69b47a79ca7f75aefddb539`, concluída em 10/12/2026,
+o SVC obteve macro-F1 médio de 0.373244 e a compacta de 0.366295 nos três folds.
+A compacta melhorou o F1 das duas classes de atraso, mas piorou na classe pontual.
+As curvas internas mostraram loss de treino a descer enquanto a de validação
+piorava; todos os ajustes das três DNNs terminaram antes das 60 épocas.
+
+As novas variantes testam hipóteses para reduzir esse desvio e os falsos alarmes;
+não são resultados de melhoria já demonstrados:
+
+| Família | Camadas | Pesos de classe | Weight decay |
+| --- | --- | --- | --- |
+| `regularized_dnn_compact` (referência existente) | 128, 64, 32 | `balanced` | 0.0001 |
+| `regularized_dnn_compact_sqrt` | 128, 64, 32 | `sqrt_balanced` | 0.0001 |
+| `regularized_dnn_compact_unweighted` | 128, 64, 32 | sem ponderação (`null`) | 0.0001 |
+| `regularized_dnn_small_balanced_wd*` | 64, 32 | `balanced` | 0.0001 e 0.001 |
+| `regularized_dnn_small_sqrt_wd*` | 64, 32 | `sqrt_balanced` | 0.0001 e 0.001 |
+| `regularized_dnn_small_unweighted_wd*` | 64, 32 | sem ponderação (`null`) | 0.0001 e 0.001 |
+
+Mantêm-se learning rate 0.0003, dropout 0.20, batch 512 e o protocolo temporal.
+Este conjunto permite comparar primeiro a ponderação na compacta; depois a
+dimensão com a mesma ponderação; e finalmente o weight decay na rede menor.
+O cruzamento das três ponderações com os dois valores de decay na rede menor
+evita ter de adivinhar antecipadamente qual ponderação vai ganhar.
+
+Com `balanced`, cada peso é `N / (3 * N_classe)`, calculado apenas nas linhas
+do treino interno. `sqrt_balanced` usa a raiz quadrada desse valor, reduzindo
+a razão entre as penalizações das classes raras e da classe pontual.
+Sem ponderação, os três pesos são 1. Nem o gap nem a validação interna/externa
+entram nesta contagem. Os pesos efetivos ficam em `class_weights_` no modelo.
+O modo configurado já aparece no parâmetro `class_weight` dos runs MLflow
+quando tem valor; `null` corresponde à ausência de ponderação.
+
+Comparar macro-F1 e F1 por classe, precisão/recall de atrasos, matriz de confusão,
+curvas internas e estabilidade por fold. As losses ponderadas de modos diferentes
+representam objetivos diferentes; não escolher a melhor ponderação comparando
+apenas o valor absoluto dessas losses.
+
+Depois de identificar uma configuração promissora, repetir com três seeds
+(por exemplo 42, 17 e 123) e comparar a média e a dispersão, sem escolher apenas
+a seed de melhor resultado. Cada variante neuronal aceita `random_state`, que
+sobrepõe a seed da rede sem mudar a seed global nem a amostra mensal preparada.
+Essa confirmação fica para depois desta primeira comparação; não se triplicam
+automaticamente todos os candidatos nesta configuração. O teste histórico não
+deve orientar estes ajustes. A repetição de experiências sobre os mesmos folds
+também pode sobreajustar a escolha de hiperparâmetros.
+
+Não se ajustam limiares nem a regra multiclasses nesta etapa. O early stopping
+e a recuperação do melhor checkpoint mantêm-se. Há oito novos ajustes por fold
+(24 ajustes adicionais no total), pelo que o próximo treino terá maior custo.
 
 ## Early stopping sem usar a validação exterior
 
@@ -52,7 +105,7 @@ absoluta de 0.001 de macro-F1, equivalente a 0.1 pontos percentuais.
 
 ## Executar e consultar resultados
 
-As três variantes estão exclusivamente na configuração ativa `configs/short.json`.
+As variantes estão na configuração ativa `configs/short.json`.
 Para usar a configuração atual da equipa, com os Parquets base previamente
 recuperados pelo DVC e o ambiente do projeto instalado:
 
@@ -63,9 +116,9 @@ uv run --frozen python train.py --phase train \
 
 Este comando compara os candidatos nos folds e guarda o vencedor local sem
 avaliar o holdout nem publicar no MLflow. Não foi executado treino completo nos
-dados reais nesta implementação. Se já existir um artefacto com outro contexto,
+dados reais destas novas experiências nesta implementação. Se já existir um artefacto com outro contexto,
 rever e acrescentar `--retrain` para repetir os ajustes. O custo aumenta com as
-três variantes; medir o tempo antes da execução automatizada.
+oito variantes novas; o tempo depende da época de paragem de cada ajuste.
 
 Não foram alterados workflows, Dockerfiles, deployment, API ou features.
 O comando e o mecanismo de promoção que a equipa já tinha continuam a ser os
@@ -84,7 +137,7 @@ registo necessário para as integrar.
 
 Comparar macro-F1 exterior, estabilidade entre folds, recall/precision de atrasos
 graves e custo. Não há demonstração de melhoria face à produção sem essa execução.
-As três variantes usam uma seed; ganhos pequenos devem ser confirmados com outras
+As variantes ativas usam uma seed; ganhos pequenos devem ser confirmados com outras
 seeds. Mantém-se a limitação conhecida de a promoção usar o mesmo teste histórico.
 
 ## Serialização e contrato

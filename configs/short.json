@@ -161,6 +161,160 @@
       "validation_fraction": 0.15,
       "validation_gap_days": 7,
       "feature_set": "baseline"
+    },
+    {
+      "name": "regularized_dnn_compact_sqrt",
+      "estimator": "RegularizedTorchMLPClassifier",
+      "hidden_sizes": [
+        128,
+        64,
+        32
+      ],
+      "epochs": 60,
+      "batch_size": 512,
+      "learning_rate": 0.0003,
+      "class_weight": "sqrt_balanced",
+      "dropout": 0.2,
+      "weight_decay": 0.0001,
+      "patience": 8,
+      "min_delta": 0.001,
+      "validation_fraction": 0.15,
+      "validation_gap_days": 7,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "regularized_dnn_compact_unweighted",
+      "estimator": "RegularizedTorchMLPClassifier",
+      "hidden_sizes": [
+        128,
+        64,
+        32
+      ],
+      "epochs": 60,
+      "batch_size": 512,
+      "learning_rate": 0.0003,
+      "class_weight": null,
+      "dropout": 0.2,
+      "weight_decay": 0.0001,
+      "patience": 8,
+      "min_delta": 0.001,
+      "validation_fraction": 0.15,
+      "validation_gap_days": 7,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "regularized_dnn_small_balanced_wd0.0001",
+      "estimator": "RegularizedTorchMLPClassifier",
+      "hidden_sizes": [
+        64,
+        32
+      ],
+      "epochs": 60,
+      "batch_size": 512,
+      "learning_rate": 0.0003,
+      "class_weight": "balanced",
+      "dropout": 0.2,
+      "weight_decay": 0.0001,
+      "patience": 8,
+      "min_delta": 0.001,
+      "validation_fraction": 0.15,
+      "validation_gap_days": 7,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "regularized_dnn_small_balanced_wd0.001",
+      "estimator": "RegularizedTorchMLPClassifier",
+      "hidden_sizes": [
+        64,
+        32
+      ],
+      "epochs": 60,
+      "batch_size": 512,
+      "learning_rate": 0.0003,
+      "class_weight": "balanced",
+      "dropout": 0.2,
+      "weight_decay": 0.001,
+      "patience": 8,
+      "min_delta": 0.001,
+      "validation_fraction": 0.15,
+      "validation_gap_days": 7,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "regularized_dnn_small_sqrt_wd0.0001",
+      "estimator": "RegularizedTorchMLPClassifier",
+      "hidden_sizes": [
+        64,
+        32
+      ],
+      "epochs": 60,
+      "batch_size": 512,
+      "learning_rate": 0.0003,
+      "class_weight": "sqrt_balanced",
+      "dropout": 0.2,
+      "weight_decay": 0.0001,
+      "patience": 8,
+      "min_delta": 0.001,
+      "validation_fraction": 0.15,
+      "validation_gap_days": 7,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "regularized_dnn_small_sqrt_wd0.001",
+      "estimator": "RegularizedTorchMLPClassifier",
+      "hidden_sizes": [
+        64,
+        32
+      ],
+      "epochs": 60,
+      "batch_size": 512,
+      "learning_rate": 0.0003,
+      "class_weight": "sqrt_balanced",
+      "dropout": 0.2,
+      "weight_decay": 0.001,
+      "patience": 8,
+      "min_delta": 0.001,
+      "validation_fraction": 0.15,
+      "validation_gap_days": 7,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "regularized_dnn_small_unweighted_wd0.0001",
+      "estimator": "RegularizedTorchMLPClassifier",
+      "hidden_sizes": [
+        64,
+        32
+      ],
+      "epochs": 60,
+      "batch_size": 512,
+      "learning_rate": 0.0003,
+      "class_weight": null,
+      "dropout": 0.2,
+      "weight_decay": 0.0001,
+      "patience": 8,
+      "min_delta": 0.001,
+      "validation_fraction": 0.15,
+      "validation_gap_days": 7,
+      "feature_set": "baseline"
+    },
+    {
+      "name": "regularized_dnn_small_unweighted_wd0.001",
+      "estimator": "RegularizedTorchMLPClassifier",
+      "hidden_sizes": [
+        64,
+        32
+      ],
+      "epochs": 60,
+      "batch_size": 512,
+      "learning_rate": 0.0003,
+      "class_weight": null,
+      "dropout": 0.2,
+      "weight_decay": 0.001,
+      "patience": 8,
+      "min_delta": 0.001,
+      "validation_fraction": 0.15,
+      "validation_gap_days": 7,
+      "feature_set": "baseline"
     }
   ],
   "model": {

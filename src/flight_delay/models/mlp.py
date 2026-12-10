@@ -156,8 +156,14 @@ class RegularizedTorchMLPClassifier(TorchMLPClassifier):
         if not set(valid_labels).issubset(classes):
             raise ValueError("Stopping labels contain a class absent from inner training")
         valid_targets = np.searchsorted(classes, valid_labels)
-        weights = compute_class_weight(self.class_weight, classes=classes, y=labels)
+        # Weights come only from the inner training labels. Square-root balancing
+        # softens the relative penalty for rare classes without using future labels.
+        weight_mode = "balanced" if self.class_weight == "sqrt_balanced" else self.class_weight
+        weights = compute_class_weight(weight_mode, classes=classes, y=labels)
+        if self.class_weight == "sqrt_balanced":
+            weights = np.sqrt(weights)
         self.classes_ = classes
+        self.class_weights_ = weights.copy()
         self.history_ = []
         self.best_validation_macro_f1_ = -np.inf
         self.early_stopping_metric_ = "macro_f1"
