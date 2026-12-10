@@ -140,6 +140,20 @@ jobs:
             -e MLFLOW_MODEL_NAME -e MLFLOW_EXPERIMENT_NAME -e COMMIT_SHA \
             "$IMAGE_PREFIX/training:$IMAGE_COMMIT" --config configs/short.json
 
+      - name: Gerar e anexar o perfil de referência
+        shell: bash
+        run: |
+          docker run --rm \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/data/processed,dst=/app/data/processed,readonly" \
+            -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
+            -e MLFLOW_MODEL_NAME \
+            --entrypoint python \
+            "$IMAGE_PREFIX/training:$IMAGE_COMMIT" scripts/build_reference_profile.py \
+              --sample /app/data/processed/monthly_sample.parquet \
+              --config configs/short.json \
+              --output /tmp/reference.json \
+              --model-alias "$IMAGE_COMMIT"
+
       - name: Obter imagem da API
         id: serving
         shell: bash
