@@ -134,64 +134,6 @@
       "learning_rate": 0.001,
       "class_weight": "balanced",
       "pretrain_epochs": 5
-    },
-    {
-      "name": "regularized_dnn_medium",
-      "estimator": "RegularizedTorchMLPClassifier",
-      "hidden_sizes": [
-        256,
-        128,
-        64
-      ],
-      "epochs": 60,
-      "batch_size": 512,
-      "learning_rate": 0.001,
-      "class_weight": "balanced",
-      "dropout": 0.25,
-      "weight_decay": 0.0001,
-      "patience": 8,
-      "min_delta": 0.001,
-      "validation_fraction": 0.15,
-      "validation_gap_days": 7
-    },
-    {
-      "name": "regularized_dnn_deep",
-      "estimator": "RegularizedTorchMLPClassifier",
-      "hidden_sizes": [
-        256,
-        128,
-        64,
-        32
-      ],
-      "epochs": 60,
-      "batch_size": 512,
-      "learning_rate": 0.0005,
-      "class_weight": "balanced",
-      "dropout": 0.3,
-      "weight_decay": 0.0005,
-      "patience": 8,
-      "min_delta": 0.001,
-      "validation_fraction": 0.15,
-      "validation_gap_days": 7
-    },
-    {
-      "name": "regularized_dnn_compact",
-      "estimator": "RegularizedTorchMLPClassifier",
-      "hidden_sizes": [
-        128,
-        64,
-        32
-      ],
-      "epochs": 60,
-      "batch_size": 512,
-      "learning_rate": 0.0003,
-      "class_weight": "balanced",
-      "dropout": 0.2,
-      "weight_decay": 0.0001,
-      "patience": 8,
-      "min_delta": 0.001,
-      "validation_fraction": 0.15,
-      "validation_gap_days": 7
     }
   ],
   "model": {

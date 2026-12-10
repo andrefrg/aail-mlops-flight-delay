@@ -1,7 +1,7 @@
 """Render operational HTTP metrics in Prometheus text format."""
 
 import json
-from flight_delay.monitoring import store
+from flight_delay.monitoring import quality, store
 
 
 def exposition(path, *, api_up=False, api_monitoring_ok=False, collected_at=0):
@@ -29,4 +29,8 @@ def exposition(path, *, api_up=False, api_monitoring_ok=False, collected_at=0):
                 f"{name}_sum{{{labels}}} {row['seconds']}",
             ]
         )
+    lines.extend(quality.exposition_lines(
+        path,
+        quality.load_reference(),
+    ))
     return "\n".join(lines) + "\n"

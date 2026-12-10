@@ -18,16 +18,15 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_extended_raw_dataset_and_training(tmp_path, monkeypatch):
     config = training.read_config(ROOT / "configs/shortv2.json")
     short = training.read_config(ROOT / "configs/short.json")
-    assert {v["name"] for v in short["variants"]}.issubset({v["name"] for v in config["variants"]})
+    assert [v["name"] for v in config["variants"][:-2]] == [
+        v["name"] for v in short["variants"]
+        if v["estimator"] != "RegularizedTorchMLPClassifier"
+    ]
     assert all(v["feature_set"] == "extended_raw" for v in config["variants"])
     config["folds"] = [
         {"name": "validation", "validation_start": "2023-01-01", "validation_end": "2023-02-01"}
     ]
-    config["variants"] = [
-        v
-        for v in config["variants"]
-        if v["name"] in ("extended_raw_dnn", "extended_raw_autoencoder")
-    ]
+    config["variants"] = config["variants"][-2:]
     for variant in config["variants"]:
         variant.update(epochs=1, batch_size=8, hidden_sizes=[16, 8])
     config["variants"][-1]["pretrain_epochs"] = 1

@@ -12,9 +12,9 @@ não demonstra que ultrapassem os modelos existentes ou a produção.
 
 Todas têm até **60 épocas**, batches de **512**, pesos de classe calculados só
 no treino interno e seed 42. A configuração atualmente usada pelo treino, `short.json`, mantém os
-sete candidatos anteriores e acrescenta os três novos. `shortv2.json` mantém os
-nove anteriores e inclui também as três variantes, para experiências extended.
-A referência maioritária é criada pelo treino. Não há alteração do critério de promoção.
+sete candidatos anteriores e acrescenta os três novos. São dez candidatos mais
+a referência maioritária criada pelo treino. Os oito inputs e os Parquet base
+são os que a pipeline atual da equipa já utiliza. Não há alteração do critério de promoção.
 
 ## Early stopping sem usar a validação exterior
 
@@ -52,7 +52,7 @@ absoluta de 0.001 de macro-F1, equivalente a 0.1 pontos percentuais.
 
 ## Executar e consultar resultados
 
-As três variantes estão em `configs/short.json` e `configs/shortv2.json`.
+As três variantes estão exclusivamente na configuração ativa `configs/short.json`.
 Para usar a configuração atual da equipa, com os Parquets base previamente
 recuperados pelo DVC e o ambiente do projeto instalado:
 
@@ -94,14 +94,15 @@ são guardados. `predict()` usa camadas densas e ReLU, sem dropout, tal como o
 checkpoint em avaliação. O registo skops inclui o novo tipo permitido.
 
 O contrato de inferência e as features não são alterados por este modelo.
-A branch incorpora as correções de schema e de API que já foram integradas pelos
-colegas na main; a comparação atual usa os oito inputs de short.json.
+A branch parte da main atual, incluindo a monitorização integrada pelos colegas;
+a comparação usa os oito inputs de short.json e data/processed. Não há alterações
+a shortv2.json, dados DVC, workflows, API ou deployment.
 
 ## Verificação do modelo
 
 ```bash
 uv run --frozen python -m pytest tests/test_regularized_dnn.py \
-  tests/test_extended_raw_experiment.py -v
+  tests/test_model_experiments.py -v
 ```
 
 Os testes cobrem corte temporal, gap, preparação isolada, early stopping,

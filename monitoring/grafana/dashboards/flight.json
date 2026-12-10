@@ -4,6 +4,19 @@
   "schemaVersion": 39,
   "version": 1,
   "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "name": "mode",
+        "type": "custom",
+        "query": "live,sandbox,unkeyed",
+        "current": {
+          "text": "live",
+          "value": "live"
+        }
+      }
+    ]
+  },
   "time": {
     "from": "now-1h",
     "to": "now"
@@ -162,6 +175,70 @@
           "legendFormat": "{{route}} {{status}}"
         }
       ]
+    },
+    {
+      "id": 8,
+      "title": "PSI por feature",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 32, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "flight-prometheus"},
+      "targets": [{"refId": "A", "expr": "flight_feature_psi{mode=\"$mode\"}", "legendFormat": "{{feature}}"}]
+    },
+    {
+      "id": 9,
+      "title": "Categorias nao vistas",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 32, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "flight-prometheus"},
+      "targets": [{"refId": "A", "expr": "flight_feature_unseen_ratio{mode=\"$mode\"}", "legendFormat": "{{feature}}"}]
+    },
+    {
+      "id": 10,
+      "title": "Classes previstas por companhia",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 40, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "flight-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (subgroup,predicted) (increase(flight_predictions_total{mode=\"$mode\",dimension=\"airline\"}[6h]))", "legendFormat": "{{subgroup}} {{predicted}}"}]
+    },
+    {
+      "id": 11,
+      "title": "Classes previstas por aeroporto",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 40, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "flight-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (subgroup,predicted) (increase(flight_predictions_total{mode=\"$mode\",dimension=\"origin\"}[6h]))", "legendFormat": "{{subgroup}} {{predicted}}"}]
+    },
+    {
+      "id": 12,
+      "title": "Recall severe por subgrupo (piores primeiro)",
+      "type": "table",
+      "gridPos": {"x": 0, "y": 48, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "flight-prometheus"},
+      "targets": [{"refId": "A", "expr": "sort(flight:recall_severe:ratio6h{mode=\"$mode\",dimension!=\"all\"})", "legendFormat": "{{dimension}} {{subgroup}}"}]
+    },
+    {
+      "id": 13,
+      "title": "Gap de macro-F1 por subgrupo",
+      "type": "table",
+      "gridPos": {"x": 12, "y": 48, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "flight-prometheus"},
+      "targets": [{"refId": "A", "expr": "sort(flight:macro_f1_gap:6h{mode=\"$mode\"})", "legendFormat": "{{dimension}} {{subgroup}}"}]
+    },
+    {
+      "id": 14,
+      "title": "Voos com label nas ultimas 6 h",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 56, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "flight-prometheus"},
+      "targets": [{"refId": "A", "expr": "flight:flights_labeled:6h{mode=\"$mode\",dimension=\"all\",subgroup=\"all\"}", "legendFormat": "labeled"}]
+    },
+    {
+      "id": 15,
+      "title": "Lotes de labels por resultado",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 56, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "flight-prometheus"},
+      "targets": [{"refId": "A", "expr": "increase(flight_label_batches_total{mode=\"$mode\"}[24h])", "legendFormat": "{{result}}"}]
     }
   ]
 }

@@ -13,7 +13,6 @@ from sklearn.metrics import f1_score
 from scipy.sparse import csr_matrix
 
 from flight_delay.data.audit import BASE_FEATURES
-from flight_delay.features.build import LEGACY_RAW_ALIASES as ADDITIONAL_RAW_FEATURES
 from flight_delay.models.inference import prepare_instances
 from flight_delay.models.mlp import RegularizedTorchMLPClassifier
 from flight_delay.models.pipeline import make_pipeline
@@ -39,8 +38,6 @@ def flights():
             "target": ["on_time", "moderate_delay", "severe_delay"] * 40,
         }
     )
-    for col in ADDITIONAL_RAW_FEATURES:
-        frame[col] = ["1", "2", "3"] * 40
     return frame
 
 
@@ -158,7 +155,6 @@ def test_network_serialization_and_existing_api_contract(tmp_path):
     training.fit(model, frame)
     future = frame.drop(columns="target").iloc[:3].copy()
     future["Origin"] = "UNSEEN_AIRPORT"
-    future["OriginState"] = "UNSEEN_STATE"
     future["Distance"] = np.nan
     records = json.loads(future.to_json(orient="records"))
     records[0]["ArrDelay"] = 99999
@@ -198,7 +194,7 @@ def test_network_serialization_and_existing_api_contract(tmp_path):
 
 
 def test_configs_include_three_regularized_candidates():
-    config = training.read_config(ROOT / "configs/shortv2.json")
+    config = training.read_config(ROOT / "configs/short.json")
     new = [v for v in config["variants"] if v["estimator"] == "RegularizedTorchMLPClassifier"]
     assert len(new) == 3 and len({tuple(v["hidden_sizes"]) for v in new}) == 3
     assert all(v["epochs"] == 60 and v["patience"] == 8 for v in new)
@@ -213,10 +209,9 @@ def test_training_entrypoint_keeps_outer_validation_separate_and_exports_curves(
 ):
     from test_baseline import fixture
     from flight_delay.data.prepare import prepare
-    from flight_delay.data.prepare_extended_raw import prepare_extended_raw
 
-    config = training.read_config(ROOT / "configs/shortv2.json")
-    config["variants"] = [variant(feature_set="extended_raw", epochs=4, patience=1)]
+    config = training.read_config(ROOT / "configs/short.json")
+    config["variants"] = [variant(epochs=4, patience=1)]
     config["folds"] = [
         {"name": "outer", "validation_start": "2023-01-01", "validation_end": "2023-02-01"}
     ]
@@ -225,16 +220,13 @@ def test_training_entrypoint_keeps_outer_validation_separate_and_exports_curves(
     raw_dir.mkdir()
     for year in config["years"]:
         raw = fixture(year)
-        for column in ADDITIONAL_RAW_FEATURES:
-            raw[column] = "known"
         if year == 2023:
             raw.loc[12:, "FlightDate"] = [f"2023-07-{day:02d}" for day in range(1, 7)]
         raw.to_csv(raw_dir / f"flights_{year}.csv", index=False)
     settings = tmp_path / "config.json"
     settings.write_text(json.dumps(config))
-    source, data = tmp_path / "base", tmp_path / "extended"
-    prepare(raw_dir, source, settings)
-    prepare_extended_raw(source, data, raw_dir, chunksize=5)
+    data = tmp_path / "processed"
+    prepare(raw_dir, data, settings)
     monkeypatch.setattr(training, "MODELS", tmp_path / "models")
     monkeypatch.setattr(training, "REPORTS", tmp_path / "reports" / "baseline")
     selection = training.train(settings, prepared_dir=data)
@@ -248,8 +240,19 @@ def test_training_entrypoint_keeps_outer_validation_separate_and_exports_curves(
     assert candidate.validation_rows == 12
     assert candidate.stopping_start < "2023-01-01"
     assert candidate.early_stopping_train_rows + candidate.early_stopping_validation_rows < 18
+    original_writer = training.write_results
+
+    def write_isolated_results(*args, **kwargs):
+        # The baseline writer normally exports tracked project tables/docs.
+        # This synthetic integration test must keep every output temporary.
+        with monkeypatch.context() as isolated:
+            isolated.setattr(training, "ROOT", tmp_path)
+            original_writer(*args, **kwargs)
+
+    monkeypatch.setattr(training, "write_results", write_isolated_results)
     result = training.evaluate_model(settings, prepared_dir=data)
     assert result["baseline"]["rows"] == 6
+    assert (tmp_path / "docs/baseline-results.md").is_file()
     assert joblib.load(models / "model.joblib")[-1].best_epoch_ >= 1
     # Curves must be queryable in MLflow, not just silently left in a local model.
     tracking = MagicMock()

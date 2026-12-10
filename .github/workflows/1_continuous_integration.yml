@@ -51,7 +51,7 @@ jobs:
         run: uv run --frozen python -m pytest tests/test_promote_model.py -v
 
       - name: Testar monitorizacao operacional
-        run: uv run --frozen python -m pytest tests/test_monitoring.py -v
+        run: uv run --frozen python -m pytest tests/test_monitoring.py tests/test_quality_monitoring.py -v
 
       - name: Validar configuracao do Prometheus
         run: |

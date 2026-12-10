@@ -158,6 +158,8 @@ jobs:
               f"GRAFANA_ADMIN_PASSWORD='{escaped_password}'",
               "MONITOR_API_VOLUME=flight-delay-leaderboard",
               "MONITOR_API_HEALTH_URL=http://flight-delay-api:8000/health",
+              "GRAFANA_BIND_ADDRESS=0.0.0.0",
+              "PROMETHEUS_BIND_ADDRESS=0.0.0.0",
               "GRAFANA_PORT=3000",
               "PROMETHEUS_PORT=9090",
               "MONITOR_PORT=9101",
@@ -199,6 +201,19 @@ jobs:
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
             -e MLFLOW_MODEL_NAME -e FROM_ALIAS -e TO_ALIAS -e COMMIT_SHA -e EXPECTED_MODEL_VERSION \
             "$SERVING_IMAGE_ID" /app/promote_model.py --check-only
+
+      - name: Instalar o perfil de referência no volume partilhado
+        shell: bash
+        run: |
+          repository=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          training_image="$REGISTRY/$repository/training:$COMMIT_SHA"
+          docker pull "$training_image"
+          docker run --rm \
+            --mount type=volume,src=flight-delay-leaderboard,dst=/app/data \
+            -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
+            -e MLFLOW_MODEL_NAME -e "MODEL_ALIAS=$COMMIT_SHA" \
+            -e REFERENCE_PROFILE_PATH=/app/data/monitoring/reference.json \
+            --entrypoint python "$training_image" scripts/download_reference_profile.py
 
       - name: Publicar e testar a API de produção
         id: deploy-api
