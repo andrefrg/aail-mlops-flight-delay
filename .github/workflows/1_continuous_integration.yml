@@ -76,17 +76,37 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Classificar o âmbito do deploy
+        if: env.PUBLISH_IMAGES == 'true'
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: bash scripts/classify_deployment_scope.sh
+
+      - name: Publicar o âmbito do deploy
+        if: env.PUBLISH_IMAGES == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-scope
+          path: ${{ runner.temp }}/deployment-scope.txt
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Preparar o endereço das imagens
-        if: env.PUBLISH_IMAGES == 'true'
+        if: env.PUBLISH_IMAGES == 'true' && env.DEPLOY_SCOPE != 'monitoring-only'
         shell: bash
         run: |
           test "$REGISTRY" = 'ghcr.io'
           echo "IMAGE_PREFIX=$REGISTRY/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
       - uses: docker/setup-buildx-action@v3
+        if: env.DEPLOY_SCOPE != 'monitoring-only'
 
       - name: Construir imagem de treino
+        if: env.DEPLOY_SCOPE != 'monitoring-only'
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -97,9 +117,10 @@ jobs:
           outputs: type=docker,dest=/tmp/training.tar
 
       - run: docker load --input /tmp/training.tar
-        if: env.PUBLISH_IMAGES == 'true'
+        if: env.PUBLISH_IMAGES == 'true' && env.DEPLOY_SCOPE != 'monitoring-only'
 
       - name: Construir imagem da API
+        if: env.DEPLOY_SCOPE != 'monitoring-only'
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -111,10 +132,10 @@ jobs:
           outputs: type=docker,dest=/tmp/serving.tar
 
       - run: docker load --input /tmp/serving.tar
-        if: env.PUBLISH_IMAGES == 'true'
+        if: env.PUBLISH_IMAGES == 'true' && env.DEPLOY_SCOPE != 'monitoring-only'
 
       - name: Autenticar no GHCR
-        if: env.PUBLISH_IMAGES == 'true'
+        if: env.PUBLISH_IMAGES == 'true' && env.DEPLOY_SCOPE != 'monitoring-only'
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -122,23 +143,23 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publicar imagem de treino
-        if: env.PUBLISH_IMAGES == 'true'
+        if: env.PUBLISH_IMAGES == 'true' && env.DEPLOY_SCOPE != 'monitoring-only'
         run: |
           docker tag "training:$GITHUB_SHA" "$IMAGE_PREFIX/training:$GITHUB_SHA"
           docker push "$IMAGE_PREFIX/training:$GITHUB_SHA"
 
       - name: Publicar imagem da API
-        if: env.PUBLISH_IMAGES == 'true'
+        if: env.PUBLISH_IMAGES == 'true' && env.DEPLOY_SCOPE != 'monitoring-only'
         run: |
           docker tag "serving:$GITHUB_SHA" "$IMAGE_PREFIX/serving:$GITHUB_SHA"
           docker push "$IMAGE_PREFIX/serving:$GITHUB_SHA"
 
       - name: Guardar o commit da imagem publicada
-        if: env.PUBLISH_IMAGES == 'true'
+        if: env.PUBLISH_IMAGES == 'true' && env.DEPLOY_SCOPE != 'monitoring-only'
         run: echo "$GITHUB_SHA" > "$RUNNER_TEMP/source-commit.txt"
 
       - uses: actions/upload-artifact@v4
-        if: env.PUBLISH_IMAGES == 'true'
+        if: env.PUBLISH_IMAGES == 'true' && env.DEPLOY_SCOPE != 'monitoring-only'
         with:
           name: source-commit
           path: ${{ runner.temp }}/source-commit.txt
