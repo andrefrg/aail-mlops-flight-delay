@@ -95,6 +95,25 @@
       "estimator": "LinearSVC",
       "C": 0.1,
       "class_weight": "balanced"
+    },
+    {
+      "name": "regularized_dnn_small_sqrt_wd0.0001",
+      "estimator": "RegularizedTorchMLPClassifier",
+      "hidden_sizes": [
+        64,
+        32
+      ],
+      "epochs": 60,
+      "batch_size": 512,
+      "learning_rate": 0.0003,
+      "class_weight": "sqrt_balanced",
+      "dropout": 0.2,
+      "weight_decay": 0.0001,
+      "patience": 8,
+      "min_delta": 0.001,
+      "validation_fraction": 0.15,
+      "validation_gap_days": 7,
+      "feature_set": "baseline"
     }
   ],
   "selection_metric": "mean_validation_macro_f1"

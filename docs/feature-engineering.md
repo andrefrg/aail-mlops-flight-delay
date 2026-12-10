@@ -5,7 +5,9 @@
 `configs/historical_context.json` compara o LightGBM base com o LightGBM
 com risco histórico. Inclui LightGBM com pesos de classe, CatBoost, LightGBM
 ordinal (`ArrDelay >= 15` e `ArrDelay >= 60`), Random Forest mais profunda e
-LinearSVC. Usa os mesmos folds e os mesmos oito campos no pedido.
+LinearSVC. A variante DNN `regularized_dnn_small_sqrt_wd0.0001` também é
+comparada com os oito campos base. A experiência usa os mesmos folds e os
+mesmos oito campos no pedido.
 
 ```bash
 python train.py --phase train --config configs/historical_context.json --no-tracking
