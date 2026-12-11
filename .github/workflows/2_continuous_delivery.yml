@@ -70,6 +70,7 @@ jobs:
       serving_image: ${{ steps.serving.outputs.image }}
     env:
       SERVING_CONTAINER: flight-delay-api-${{ github.run_id }}-${{ github.run_attempt }}
+      TRAINING_CONFIG: configs/compact_baseline.json
     steps:
       - name: Obter o commit da imagem publicada pelo CI
         uses: actions/download-artifact@v4
@@ -138,7 +139,7 @@ jobs:
             --mount "type=bind,src=$GITHUB_WORKSPACE/data/processed,dst=/app/data/processed,readonly" \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
             -e MLFLOW_MODEL_NAME -e MLFLOW_EXPERIMENT_NAME -e COMMIT_SHA \
-            "$IMAGE_PREFIX/training:$IMAGE_COMMIT" --config configs/historical_context.json
+            "$IMAGE_PREFIX/training:$IMAGE_COMMIT" --config "$TRAINING_CONFIG"
 
       - name: Gerar e anexar o perfil de referência
         shell: bash
@@ -150,7 +151,7 @@ jobs:
             --entrypoint python \
             "$IMAGE_PREFIX/training:$IMAGE_COMMIT" scripts/build_reference_profile.py \
               --sample /app/data/processed/monthly_sample.parquet \
-              --config configs/historical_context.json \
+              --config "$TRAINING_CONFIG" \
               --output /tmp/reference.json \
               --model-alias "$IMAGE_COMMIT" --backfill-production
 
