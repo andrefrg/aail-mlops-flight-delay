@@ -1,0 +1,214 @@
+name: 5 - Continuous Training
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force_retrain:
+        description: "Forçar retreino mesmo sem alerta ativo no Prometheus"
+        type: boolean
+        default: false
+      min_live_rows:
+        description: "Mínimo de voos live etiquetados para iniciar CT"
+        type: number
+        default: 500
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: flight-delay-promotion
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ${{ vars.REGISTRY }}
+  MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
+  MLFLOW_EXPERIMENT_NAME: ${{ vars.MLFLOW_EXPERIMENT_NAME }}
+  MLFLOW_MODEL_NAME: ${{ vars.MLFLOW_MODEL_NAME }}
+  MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_USERNAME }}
+  MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PASSWORD }}
+
+jobs:
+  check-drift:
+    runs-on: [self-hosted, vm03]
+    timeout-minutes: 10
+    outputs:
+      should_retrain: ${{ steps.check.outputs.should_retrain }}
+      trigger_alerts: ${{ steps.check.outputs.trigger_alerts }}
+      live_rows: ${{ steps.check.outputs.live_rows }}
+      production_sha: ${{ steps.image.outputs.production_sha }}
+      serving_image: ${{ steps.image.outputs.serving_image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Identificar a imagem de produção ativa
+        id: image
+        shell: bash
+        run: |
+          repository=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          serving_image="$REGISTRY/$repository/serving:production"
+          docker pull "$serving_image"
+          prod_sha=$(docker image inspect "$serving_image" \
+            --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          echo "serving_image=$serving_image" >> "$GITHUB_OUTPUT"
+          echo "production_sha=$prod_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Verificar alertas Prometheus e exportar dados live etiquetados
+        id: check
+        shell: bash
+        env:
+          FORCE_RETRAIN: ${{ inputs.force_retrain || 'false' }}
+          MIN_LIVE_ROWS: ${{ inputs.min_live_rows || 500 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ct"
+          force_flag=""
+          if [[ "$FORCE_RETRAIN" == "true" ]]; then
+            force_flag="--force"
+          fi
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --network monitoring_default \
+            --mount type=volume,src=flight-delay-leaderboard,dst=/app/data,readonly \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/scripts/check_ct_trigger.py,dst=/app/scripts/check_ct_trigger.py,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/ct,dst=/tmp/ct" \
+            --mount "type=bind,src=$GITHUB_OUTPUT,dst=/tmp/github-output" \
+            -e HOME=/tmp -e GITHUB_OUTPUT=/tmp/github-output \
+            --entrypoint python "${{ steps.image.outputs.serving_image }}" \
+            /app/scripts/check_ct_trigger.py \
+              --output /tmp/ct/live_labeled.parquet \
+              --min-rows "$MIN_LIVE_ROWS" $force_flag
+
+      - name: Publicar dataset live para treino
+        if: steps.check.outputs.should_retrain == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ct-live-data
+          path: ${{ runner.temp }}/ct/live_labeled.parquet
+          if-no-files-found: error
+          retention-days: 3
+
+  retrain-model:
+    needs: check-drift
+    if: needs.check-drift.outputs.should_retrain == 'true'
+    runs-on: [self-hosted, vm01]
+    timeout-minutes: 90
+    outputs:
+      approved: ${{ steps.ct.outputs.approved }}
+      candidate_version: ${{ steps.ct.outputs.candidate_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Obter dados live etiquetados
+        uses: actions/download-artifact@v4
+        with:
+          name: ct-live-data
+          path: ${{ runner.temp }}/ct
+
+      - name: Obter dados históricos com DVC
+        shell: bash
+        run: |
+          dvc_env="$RUNNER_TEMP/dvc-ct-$GITHUB_RUN_ID"
+          python3 -m venv "$dvc_env"
+          "$dvc_env/bin/python" -m pip install 'dvc[ssh]>=3,<4'
+          "$dvc_env/bin/dvc" pull data/processed
+          test -f data/processed/manifest.json
+
+      - name: Retreinar e comparar contra produção
+        id: ct
+        shell: bash
+        env:
+          PRODUCTION_SHA: ${{ needs.check-drift.outputs.production_sha }}
+          TRIGGER_ALERTS: ${{ needs.check-drift.outputs.trigger_alerts }}
+        run: |
+          repository=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          training_image="$REGISTRY/$repository/training:$PRODUCTION_SHA"
+          docker pull "$training_image"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/data/processed,dst=/app/data/processed,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/ct,dst=/tmp/ct,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/scripts/continuous_train.py,dst=/app/scripts/continuous_train.py,readonly" \
+            --mount "type=bind,src=$GITHUB_OUTPUT,dst=/tmp/github-output" \
+            -e HOME=/tmp -e GITHUB_OUTPUT=/tmp/github-output \
+            -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
+            -e MLFLOW_MODEL_NAME -e MLFLOW_EXPERIMENT_NAME \
+            --entrypoint python "$training_image" \
+            /app/scripts/continuous_train.py \
+              --prepared-dir /app/data/processed \
+              --live-data /tmp/ct/live_labeled.parquet \
+              --trigger-alerts "$TRIGGER_ALERTS"
+
+      - name: Limpar ambiente DVC temporário
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/dvc-ct-$GITHUB_RUN_ID"
+
+  deploy-ct:
+    needs: [check-drift, retrain-model]
+    if: needs.retrain-model.outputs.approved == 'true'
+    runs-on: [self-hosted, vm03]
+    environment: production
+    timeout-minutes: 15
+    env:
+      CANDIDATE_VERSION: ${{ needs.retrain-model.outputs.candidate_version }}
+      SERVING_IMAGE: ${{ needs.check-drift.outputs.serving_image }}
+      STAGING_CONTAINER: flight-delay-ct-test-${{ github.run_id }}
+      PRODUCTION_CONTAINER: flight-delay-api
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Testar modelo CT antes de promover
+        shell: bash
+        env:
+          API_BASE_URL: http://127.0.0.1:9001
+        run: |
+          docker run -d --name "$STAGING_CONTAINER" -p 127.0.0.1:9001:8000 \
+            -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
+            -e MLFLOW_MODEL_NAME -e "MLFLOW_MODEL_VERSION=$CANDIDATE_VERSION" \
+            -e "MODEL_VERSION=ct-v$CANDIDATE_VERSION" \
+            "$SERVING_IMAGE"
+          python3 -m unittest discover -s tests -p test_e2e.py -v
+
+      - name: Promover alias production e atualizar API
+        shell: bash
+        env:
+          API_BASE_URL: http://127.0.0.1:9000
+        run: |
+          docker run --rm --entrypoint python \
+            -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
+            -e MLFLOW_MODEL_NAME -e CANDIDATE_VERSION \
+            "$SERVING_IMAGE" -c "import os, mlflow; mlflow.set_tracking_uri(os.environ['MLFLOW_TRACKING_URI']); mlflow.MlflowClient().set_registered_model_alias(os.environ['MLFLOW_MODEL_NAME'], 'production', os.environ['CANDIDATE_VERSION'])"
+
+          docker stop "$PRODUCTION_CONTAINER" || true
+          docker rm "$PRODUCTION_CONTAINER" || true
+          docker run -d --name "$PRODUCTION_CONTAINER" --network monitoring_default -p 9000:8000 \
+            --mount type=volume,src=flight-delay-leaderboard,dst=/app/data \
+            --label "org.flight-delay.model-version=$CANDIDATE_VERSION" \
+            -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
+            -e MLFLOW_MODEL_NAME -e "MLFLOW_MODEL_VERSION=$CANDIDATE_VERSION" \
+            -e "MODEL_VERSION=ct-v$CANDIDATE_VERSION" \
+            -e MONITORING_ENABLED=true -e MONITORING_DB_PATH=/app/data/monitoring/metrics.sqlite3 \
+            "$SERVING_IMAGE"
+          python3 -m unittest discover -s tests -p test_e2e.py -v
+          docker update --restart unless-stopped "$PRODUCTION_CONTAINER"
+
+      - name: Remover container temporário
+        if: always()
+        run: docker rm -f "$STAGING_CONTAINER" || true
