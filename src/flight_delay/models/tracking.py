@@ -35,12 +35,14 @@ def log_selected_model(mlflow, model, code_path):
         "RegularizedTorchMLPClassifier",
     ):
         trusted_types.append(f"flight_delay.models.mlp.{estimator}")
-    elif estimator in ("LGBMClassifier", "OrdinalLGBMClassifier"):
+    elif estimator in ("LGBMClassifier", "OrdinalLGBMClassifier", "TunedLGBMClassifier"):
         trusted_types.extend(
             ["lightgbm.sklearn.LGBMClassifier", "lightgbm.basic.Booster", "collections.OrderedDict"]
         )
         if estimator == "OrdinalLGBMClassifier":
             trusted_types.append("flight_delay.models.ordinal.OrdinalLGBMClassifier")
+        elif estimator == "TunedLGBMClassifier":
+            trusted_types.append("flight_delay.models.lgbm.TunedLGBMClassifier")
         runtime_packages.append("lightgbm")
     return mlflow.sklearn.log_model(
         sk_model=model,
