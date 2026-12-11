@@ -1,3 +1,5 @@
+> **Registo histórico — confirmação de 22/11/2026.** O texto original, resultados e proveniência abaixo foram preservados. Referências a integração futura descrevem o estado dessa experiência, não o projeto atual. Para reprodução e operação atuais, consultar o [índice de experiências](README.md) e a [pipeline](../docs/pipeline.md).
+
 # Comparação inicial na validação temporal
 
 A comparação usa os oito inputs e os três folds do baseline, com sete dias de

@@ -1,92 +1,96 @@
-# Dados, features, modelo e monitorização
+# Flight delay severity prediction
 
-A contribuição de dados e modelo cobre:
+Projeto de MLOps de Laboratório Avançado de Inteligência Artificial (2026/2027).
+Prevê `on_time` (<15 min), `moderate_delay` (15 a <60 min) ou `severe_delay`
+(>=60 min) com dados BTS de 2022–2023. O sistema inclui preparação versionada,
+comparação temporal, MLflow, API batch, CI/CD e monitorização.
 
-1. Auditoria de qualidade e ausentes.
-2. Seleção explícita de features pré-partida.
-3. Preparação dos voos elegíveis e três classes.
-4. Folds cronológicos e baseline da aula.
-5. Avaliação e entrega do pipeline guardado como model.
+## Arquitetura
 
-O treino compara 12 candidatos nos mesmos três folds temporais. Todos usam a
-preparação dos oito campos originais. Seleciona o candidato com maior macro-F1
-médio de validação e ajusta o vencedor para entrega. O teste final é avaliado
-depois da escolha.
+```text
+CSV BTS -> DVC / Parquet -> treino e avaliação -> MLflow Registry
+                                                |
+GitHub Actions: CI -> Delivery -> Staging -> Deployment
+                                                |
+                                     API /classify e /labels
+                                                |
+                                 SQLite -> monitor -> Prometheus -> Grafana
+                                                |
+                          alertas + labels live -> Continuous Training
+```
 
-Comandos propostos para acordar com o grupo, a partir da raiz:
+O runner `vm01` executa treino; `vm03` executa staging, produção e monitorização.
+O MLflow e o remote SSH do DVC são serviços separados do processo de treino.
+Ver [pipeline e operação](docs/pipeline.md) para os cinco workflows, condições
+de promoção, configuração das VMs e limites do Continuous Training.
+
+## Executar localmente
+
+Python >=3.10 e acesso ao remote DVC pela rede/VPN do DEI. Na raiz:
 
 ```bash
-.venv/bin/python train.py
-.venv/bin/python scripts/predict.py --input examples/classify_request.json
+python -m pip install uv==0.9.5
+uv sync --frozen
+uv tool install 'dvc[ssh]>=3,<4'
+dvc pull data/processed
+uv run --frozen python train.py --config configs/tuned_boosting.json --no-tracking
+uv run --frozen python scripts/predict.py --input examples/classify_request.json
 ```
 
-O treino guarda o modelo em `models/model.joblib` e reutiliza o artefacto
-quando este corresponde ao contexto registado. `train.py --retrain` repete os
-ajustes e substitui resultados locais.
+O treino guarda `models/model.joblib` e os relatórios locais. Se já existir um
+modelo com contexto diferente, rever a alteração e usar `--retrain` para repetir
+o treino e substituir esses artefactos. Sem `--no-tracking`, é necessário
+configurar o [acesso ao MLflow](docs/README_mlflow.md).
 
-- `configs/feature_policy.csv`: justificação dos 109 campos e oito inputs iniciais.
-- `configs/baseline.json`: preparação, amostra, folds, candidatos e conjunto de features.
-- `docs/feature-engineering.md`: preparação das features originais e contexto recente experimental.
-- `reports/tables/temporal_splits.csv`: cortes e contagens por fold.
-- `data/processed/monthly/month=YYYY-MM/`: partições mensais; os folds são filtros por data.
-- `experiments/README.md`: comparação isolada de modelos na validação temporal.
-- `notebooks/01_data_audit.ipynb`: auditoria inicial.
-- `notebooks/02_baseline_results.ipynb`: exploração de treino e resultados.
-- `docs/model-handoff.md`: entrega aos colegas.
-- `docs/automatic-model-selection.md`: regra de seleção, comandos e consulta no MLflow.
-- `docs/baseline-results.md`: métricas e limitações reais.
+| Execução | Configuração |
+| --- | --- |
+| `train.py` sem `--config` | `configs/short.json` |
+| Treino automático do workflow 2 | `configs/tuned_boosting.json` |
+| Preparação base do DVC | parâmetros de preparação de `configs/short.json` |
 
-O train.py regista uma execução principal de seleção e uma execução filha por
-candidato no MLflow, na experiência voos-classification. Só o vencedor é
-registado no Registry como voos-model. Parâmetros, métricas de validação/teste e
-artefactos da comparação ficam disponíveis para consulta.
-Configuração e comandos: [docs/README_mlflow.md](docs/README_mlflow.md).
-Para executar apenas localmente, usa `python train.py --no-tracking`.
-Os CSV originais ficam fora do Git. Por defeito, o treino local lê os ficheiros
-de `./dataset/`, dentro do repositório. Para usar outra pasta, executa
-`python train.py --data-dir CAMINHO`.
+As configurações e o seu âmbito estão no [guia de dados e treino](docs/baseline-workflow.md).
+A configuração da execução determina os candidatos; o modelo em produção é
+identificado pela versão MLflow carregada pela API, não por esta tabela.
 
-O repositório inclui uma API HTTP, Dockerfiles de treino e serviço, e um workflow
-de CI. O treino regista modelos no MLflow; a integração da API com o MLflow e as
-restantes etapas de CI/CD ainda estão em preparação.
+## API local com Docker
 
-## Docker Compose
+Depois de treinar o modelo local:
 
-O Compose arranca a API em `http://localhost:8081`. A API carrega
-`models/model.joblib` do diretório local `models/`; treine o modelo antes de a API
-ser considerada saudável. O serviço de treino do Compose lê, por defeito,
-`./dataset/`, dentro do repositório. Para usar outra pasta, define `DATASET_DIR`.
-
-```powershell
-$env:DATASET_DIR = (Resolve-Path .\dataset).Path
-docker compose --profile training run --build --rm train
-docker compose up --build
+```bash
+docker compose up --build flask_app
+curl -f http://localhost:8081/health
+curl -H 'Content-Type: application/json' \
+  --data-binary @examples/classify_request.json http://localhost:8081/classify
 ```
 
-O serviço `train` só é iniciado explicitamente com o perfil `training`.
+O Compose local carrega `./models/model.joblib`; o deploy nas VMs carrega uma
+versão do Registry. Contrato, variáveis e artefactos: [inferência](docs/model-handoff.md).
+O perfil opcional `docker compose --profile training run --build --rm train`
+prepara/treina a partir de `./dataset/`; `DATASET_DIR` permite outra pasta.
 
-## Treino no GitHub Actions
+## Documentação
 
-O workflow `2 - Continuous Delivery` arranca automaticamente após um CI
-bem-sucedido na `main` ou numa PR criada a partir de uma branch deste repositório,
-num runner self-hosted com o label `vm01`. O CI publica também as imagens dessas
-PRs e passa ao delivery o SHA exato que foi construído. O delivery obtém os
-dados pelo DVC, executa a imagem correspondente e regista o modelo no MLflow.
-PRs de forks não iniciam o treino na VM. O workflow também pode ser iniciado
-manualmente em Actions com `Run workflow`; nesse caso, indica o SHA completo de
-um commit cuja imagem de treino já tenha sido publicada no GHCR.
+- [Dados, configurações, folds e comandos de treino](docs/baseline-workflow.md).
+- [Features base, derivadas e contexto histórico](docs/feature-engineering.md).
+- [Seleção de candidatos e consulta de métricas](docs/automatic-model-selection.md).
+- [MLflow: cliente, servidor e persistência](docs/README_mlflow.md).
+- [CI/CD e Continuous Training](docs/pipeline.md).
+- [Monitorização: arquitetura e qualidade preditiva](docs/monitoring.md).
+- [Monitorização: instalação e diagnóstico](monitoring/README.md).
+- [Auditoria inicial dos dados](docs/data-audit.md).
+- [Experiências com DNNs regularizadas](docs/regularized-dnn.md).
+- [Índice dos resultados históricos](experiments/README.md).
 
-O runner precisa de Docker, `python3` com suporte a `venv`, acesso por SSH ao
-remote DVC e acesso ao servidor MLflow. No Debian, o suporte a ambientes virtuais
-pode exigir o pacote `python3-venv`. Configura as variáveis `REGISTRY`, `MLFLOW_TRACKING_URI`,
-`MLFLOW_EXPERIMENT_NAME` e `MLFLOW_MODEL_NAME` no GitHub; se o MLflow exigir
-autenticação, configura também os secrets `MLFLOW_USERNAME` e `MLFLOW_PASSWORD`.
-O acesso ao DVC tem de funcionar sem interação no runner. Os CSVs ocupam cerca
-de 6 GB, além do espaço necessário para a cache e o treino.
+Os notebooks documentam a auditoria e o baseline iniciais. Os resultados em
+`reports/tables/` e os relatórios históricos não identificam o modelo atualmente
+em produção. Para isso, consultar o Registry e `/health` da API.
 
-Os testes E2E e a promoção ainda estão por integrar e validar.
+## Verificação local
 
-## Monitorização
+```bash
+PYTHONPATH=src:tests:. uv run --frozen python -m pytest tests --ignore=tests/test_e2e.py
+```
 
-Implementação, inventário das VMs, limites e instalação em [docs/monitoring.md](docs/monitoring.md).
-A ativação em produção é opt-in; não instalar com o filesystem cheio.
+Os E2E exigem uma API em execução e usam `API_BASE_URL` (ver `tests/test_e2e.py`).
+A seleção de testes executada na CI está no workflow 1. Dados, modelos, bases
+SQLite e credenciais locais ficam fora do Git.

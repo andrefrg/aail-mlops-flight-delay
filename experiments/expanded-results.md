@@ -1,3 +1,5 @@
+> **Registo histórico — 22/11/2026.** O texto original e as métricas abaixo foram preservados. O número de candidatos, versões e passos pendentes pertencem à execução identificada. Para reprodução e operação atuais, consultar o [índice de experiências](README.md) e a [pipeline](../docs/pipeline.md).
+
 # Comparação alargada de modelos — 22 de novembro de 2026
 
 Foram comparados os oito candidatos de configs/baseline.json e uma referência

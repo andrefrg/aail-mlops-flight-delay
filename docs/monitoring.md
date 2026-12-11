@@ -1,90 +1,88 @@
 # Monitorização
 
-A stack acompanha disponibilidade da API, escrita SQLite, pedidos HTTP e
-latência. A configuração executável, as regras de alerta, a migração de volumes
-e os comandos de deploy estão em [monitoring/README.md](../monitoring/README.md).
+A monitorização tem duas camadas: funcionamento da API e qualidade das previsões.
+Instalação, volumes, comandos e diagnóstico estão no
+[runbook da stack](../monitoring/README.md).
 
-Com `MONITORING_ENABLED=true`, os workers Gunicorn escrevem contadores e um
-histograma em SQLite WAL. O monitor lê os agregados, verifica `/health` da API
-e expõe `/metrics` ao Prometheus. Os dados operacionais guardam rota, status,
-contagem e duração; não guardam o corpo dos pedidos. A latência medida é a do
-processamento na API, não a viagem pela rede.
+## Recolha e persistência
 
-O dashboard apresenta disponibilidade, escrita das métricas, pedidos por status,
-respostas 5xx, latência p95 e atualidade da recolha. O Prometheus também avalia
-regras para API indisponível, falha de escrita, monitor indisponível ou
-desatualizado, excesso de 5xx e p95 elevado. Sem Alertmanager, os estados ficam
-visíveis no Prometheus, sem notificações externas.
+Com `MONITORING_ENABLED=true`, os workers Gunicorn escrevem agregados em SQLite
+WAL no volume `flight-delay-leaderboard`. O processo `scripts/monitor.py` lê esses
+agregados, consulta `/health` da API e expõe `/metrics` ao Prometheus. A API e o
+monitor correm como uid/gid 999. Prometheus recolhe/avalia a cada 30 segundos;
+Grafana usa o datasource provisionado `flight-prometheus`.
 
-No deploy de produção, o workflow configura Grafana e Prometheus para escutar
-em todas as interfaces da VM (`0.0.0.0`), sem exigir variáveis de bind no
-GitHub nem versionar o IP. Acede pelo IP da VM nas portas 3000 e 9090. O
-arranque manual mantém `127.0.0.1` por defeito. O Prometheus não tem
-autenticação, por isso protege o acesso exposto com firewall/regras de rede. O
-acesso por túnel SSH continua a funcionar:
+Os agregados operacionais incluem rota, status HTTP, contagem, duração e buckets
+de latência; não guardam corpos de pedidos. A latência mede o processamento da
+API, não o percurso pela rede. Os lotes identificados são guardados separadamente
+pela integração de leaderboard para associação posterior às labels.
 
-Para este teste, o fluxo completo de treino e staging corre quando o push altera
-configuração de treino (`configs/*.json` ou `configs/feature_policy.csv`), dados
-DVC, código fora de `src/flight_delay/monitoring/`, componentes de treino/API,
-testes não relacionados com monitoring ou workflows. Os restantes pushes saltam
-a construção/publicação das imagens de treino/API, o treino, a promoção e os
-testes de staging; o workflow de deployment continua a atualizar a stack de
-monitoring.
+## Métricas e alertas
 
-```bash
-ssh -L 3000:localhost:3000 -L 9090:localhost:9090 user@vm03-deploy
-```
+- **Operacionais:** disponibilidade da API, escrita SQLite, atualidade do monitor,
+  pedidos por status, respostas 5xx e latência p95. Regras em `monitoring/rules.yml`.
+- **Preditivas:** contagens de previsões e matrizes de confusão globais e por
+  companhia/origem; derivação de macro-F1 e recall grave em janelas de 6 horas.
+  `/labels` associa feedback ao lote `(mode, request_id)`; a mesma associação não
+  é contada novamente. Antes das labels, só há previsões e distribuição de inputs.
+- **Drift:** PSI, categorias desconhecidas e valores ausentes contra um perfil
+  de referência. Os bins são agregados por hora; a janela de consulta é de 24 h
+  por omissão (`DRIFT_WINDOW_HOURS`). Bins antigos são removidos após 14 dias.
 
-Com qualidade ativada, a API agrega contagens de previsões e bins de drift na
-SQLite partilhada sem ler o leaderboard histórico completo. A chegada posterior
-de `/labels` procura apenas a linha `(mode, request_id)`, junta labels às
-previsões guardadas e acumula uma matriz de confusão. O mesmo lote é contado uma
-vez; pedidos repetidos são marcados como `duplicate`.
+As regras de qualidade estão em `monitoring/rules_quality.yml` e os cenários de
+regras em `monitoring/tests/rules_quality_test.yml`. Os alertas usam `mode=live`
+e exigem suporte mínimo. Atualmente:
 
-O perfil de referência é gerado a partir da mesma amostra preparada usada pelo
-treino. Contém quantis para features numéricas, categorias conhecidas/top e
-categorias top de companhia e origem. É guardado como artefacto MLflow da run
-do modelo e instalado no volume partilhado pelo workflow de produção. Se estiver
-ausente ou inválido, o serviço continua a responder normalmente e dispara
-`FlightReferenceProfileMissing`.
-Se o artefacto não existir durante o deploy, o downloader limpa um perfil antigo
-e o deploy continua; se não conseguir limpar esse perfil antigo, falha para
-evitar drift contra a versão errada.
-Para anexar um perfil ao modelo já promovido sem retreino, configura
-`MLFLOW_TRACKING_URI` e `MLFLOW_MODEL_NAME`, depois executa
-`uv run --frozen python scripts/build_reference_profile.py --sample data/processed/monthly_sample.parquet --config configs/baseline.json --output data/monitoring/reference.json --model-alias production`.
-O builder filtra a amostra pelo cutoff final do treino (`holdout_start - gap_days`)
-e regista `selection/reference.json` no run apontado pelo alias.
+| Condição | Limiar na regra |
+| --- | --- |
+| Gap de macro-F1 do subgrupo face ao global | < -0.10 |
+| Gap de recall grave do subgrupo | < -0.15 |
+| Recall grave global baixo | < 0.09 |
+| PSI moderado / alto | > 0.10 / > 0.25 |
+| Fração de categorias desconhecidas | > 0.05 |
 
-As regras gravadas em Prometheus calculam macro-F1 e recall da classe grave em
-janelas móveis de 6 horas. Os gaps comparam companhia ou origem com o global.
-Os limiares 0.10/0.15 são avisos iniciais; o limiar global de recall tem
-`CALIBRATE` no ficheiro de regras. PSI usa 0.10 como aviso e 0.25 como crítico.
-Os alertas `FlightFeatureDriftHigh` e `FlightFeatureDriftModerate` excluem
-`Month` e `DayOfWeek`: as rondas de avaliação podem incluir meses futuros e
-provocar PSI sazonal elevado por desenho. As métricas e os painéis continuam a
-mostrar estas features; só ficam fora dos dois alertas de PSI.
+`Month` e `DayOfWeek` aparecem nas métricas/painéis, mas são excluídos dos dois
+alertas PSI para reduzir alertas sazonais esperados nas rondas. O comentário
+`CALIBRATE` que ainda menciona 0.50 no YAML está desatualizado: a expressão usa
+0.09. Rever limiares com a validação de cada modelo, não apenas pelo comentário.
 
-## Máquinas
+Sem Alertmanager, os estados estão disponíveis no Prometheus/Grafana, sem
+notificações externas. O CT consulta um subconjunto de alertas `firing`; o
+fluxo e os critérios estão em [pipeline.md](pipeline.md).
 
-| Máquina | Evidência disponível | Estado |
-| --- | --- | --- |
-| VM1 (`<IP_PRIVADO_1>`) | MLflow e remote SSH DVC; 4 CPU, 6 GiB RAM | Confirmar recursos antes de instalar serviços |
-| VM2 (`<IP_PRIVADO_2>`) | 2 CPU; Docker ausente no levantamento | Não usar para a stack de deploy |
-| VM3 (`<IP_PRIVADO_3>`) | 4 CPU; filesystem cheio no levantamento | Resolver capacidade antes de instalar |
+## Perfil de referência
 
-O runner de produção usa a etiqueta `vm03`. A stack deve correr junto da API na
-VM de deploy e partilhar o volume `flight-delay-leaderboard`. Os endereços acima
-são marcadores: confirma os endereços atuais fora do repositório, se forem
-necessários para a operação.
+`scripts/build_reference_profile.py` filtra a amostra preparada pelo cutoff
+final (`holdout_start - gap_days`) e guarda quantis, categorias e proporções
+em `reference.json`. O workflow 2 usa a configuração do treino e anexa
+`selection/reference.json` à run MLflow. O workflow 4 instala esse artefacto no
+volume partilhado ao lançar a API.
 
-## Testes locais
+Se o artefacto faltar, o downloader remove uma referência antiga e o deploy pode
+continuar com o alerta `FlightReferenceProfileMissing`. Se não conseguir remover
+a referência antiga, falha. Não comparar inputs com um perfil de outra versão.
+O fluxo CT atual não faz a mesma instalação automática de um perfil novo.
+
+Para gerar um perfil manual, usar **a amostra e a configuração da versão alvo**:
 
 ```bash
-PYTHONPATH=src:. python -m pytest tests/test_monitoring.py tests/test_api.py -q
+uv run --frozen python scripts/build_reference_profile.py \
+  --sample data/processed/monthly_sample.parquet \
+  --config configs/tuned_boosting.json \
+  --output data/monitoring/reference.json
 ```
 
-Os testes cobrem agregados persistentes, concorrência, histograma, rotas
-desconhecidas, monitorização desligada, falha de escrita e indisponibilidade da
-API/monitor. A validação de infraestrutura na VM está descrita no README da
-stack.
+Acrescentar `--model-alias ALIAS` para o anexar à run desse modelo, com as
+variáveis MLflow configuradas. Confirmar a correspondência dos dados/configuração
+antes de modificar artefactos de uma versão existente.
+
+## Verificação do código
+
+```bash
+PYTHONPATH=src:tests:. uv run --frozen python -m pytest \
+  tests/test_monitoring.py tests/test_quality_monitoring.py tests/test_api.py
+```
+
+Os testes locais verificam agregados, concorrência, duplicados, labels, bins e
+falhas de armazenamento. Estado e persistência dos serviços na VM exigem a
+verificação operacional descrita no runbook.

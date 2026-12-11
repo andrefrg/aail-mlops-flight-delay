@@ -1,3 +1,5 @@
+> **Resultado histórico — 22/11/2026.** Este relatório e os valores abaixo foram preservados da seleção integrada no commit `20e5ecc`. Não identificam o modelo atual em produção. Instruções atuais: [dados e treino](baseline-workflow.md); índice da evidência: [experiências](../experiments/README.md).
+
 # Seleção automática — resultados
 
 Candidato selecionado: balanced_forest (RandomForestClassifier).

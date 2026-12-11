@@ -1,70 +1,81 @@
-# Entrega da parte 1 à equipa
+# Artefactos e contrato de inferência
 
-## Ficheiros
+## Artefactos do treino
 
-- models/model.joblib — nome base model, serialização joblib; pipeline completo.
-- models/model_metadata.json — inputs, classes, estimador e candidato escolhido, critério, hash e contexto de treino. C/max_iter só se aplicam à regressão.
-- reports/generated/baseline/cross_validation.csv — parâmetros e métricas de validação.
-- reports/generated/baseline/holdout.json — métricas por classe e matriz de confusão.
-- reports/generated/baseline/holdout_subgroups.csv — resultados por mês, companhia e origem.
-- reports/tables/temporal_splits.csv — datas e contagens dos folds.
-- configs/baseline.json — configuração usada.
+| Caminho base | Conteúdo |
+| --- | --- |
+| `models/model.joblib` | Pipeline completo: preparação e classificador. |
+| `models/selection.json` | Variante escolhida, critério, contexto, hash e informação do ajuste. |
+| `models/model_metadata.json` | Inputs, classes, estimador e proveniência; gerado na avaliação. |
+| `reports/generated/baseline/cross_validation.csv` | Métricas e informação de treino por candidato/fold. |
+| `reports/generated/baseline/validation_details.json` | Métricas detalhadas e curvas disponíveis. |
+| `reports/generated/baseline/holdout.json` | Avaliação do vencedor e da referência no teste histórico. |
+| `reports/generated/baseline/holdout_subgroups.csv` | Resultados por mês, companhia e origem. |
 
-## Carregar o modelo
+Configurações históricas/estendidas têm diretórios próprios, definidos por
+`training_paths()` em `src/flight_delay/models/training.py`. Os artefactos
+locais ficam fora do Git. As tabelas em `reports/tables/` são resultados
+versionados de execuções identificadas, não um espelho do Registry.
 
-O pacote flight_delay deste repositório tem de estar acessível no ambiente do
-consumidor; contém o transformador serializado junto com o classificador.
-As versões principais usadas estão declaradas em requirements-baseline.txt.
-O colega 2 integra essas bibliotecas no ambiente reproduzível da equipa.
+O MLflow publica o pipeline como `model`, em formato `skops`, com os tipos
+necessários autorizados em `models/tracking.py` e dependências da execução.
+O pacote `flight_delay` acompanha o artefacto. A lista varia com o estimador e
+o transformador; não se deve autorizar genericamente todo o conteúdo de um
+ficheiro recebido. As redes PyTorch exportam pesos NumPy para inferência.
 
-```python
-import joblib
-import pandas as pd
+## API
 
-model = joblib.load("models/model.joblib")
-classes = model.predict(pd.DataFrame(records))
-```
+`scripts/app.py` expõe `/health`, `/classify` e `/labels`. `/classify` recebe
+`{"instances": [...]}` e devolve `{"classifications": [...]}` com a ordem e o
+número de voos preservados. Labels válidas: `on_time`, `moderate_delay`,
+`severe_delay`. Exemplo executável: [classify_request.json](../examples/classify_request.json).
 
-Não ajustar novos encoders/imputadores na API. Estão no pipeline e foram aprendidos
-no treino. Categorias novas são suportadas. FlightDate também pode chegar como
-FL_DATE. Confirmar os outros nomes BTS com o avaliador.
+| Input base | Nome aceite na avaliação BTS |
+| --- | --- |
+| `FlightDate` | `FL_DATE` |
+| `Reporting_Airline` | `OP_UNIQUE_CARRIER` |
+| `Origin` / `Dest` | `ORIGIN` / `DEST` |
+| `CRSDepTime` / `CRSArrTime` | `CRS_DEP_TIME` / `CRS_ARR_TIME` |
+| `CRSElapsedTime` | `CRS_ELAPSED_TIME` |
+| `Distance` | `DISTANCE` |
 
-O exemplo examples/classify_request.json demonstra os oito atributos brutos.
-O helper Python flight_delay.models.inference.classify_payload permite verificar
-localmente instances -> classifications. O endpoint HTTP está em scripts/app.py
-e é exposto pelo serviço flask_app do Compose.
+Os oito campos são obrigatórios no contrato base. O pipeline trata ausências
+permitidas e categorias novas sem reajustar encoders. Um modelo `extended_raw`
+usa também o esquema serializado. Campos de outcome presentes na tabela não
+entram automaticamente nas features.
 
-## Limites de responsabilidade
+Pedidos identificados por `mode` (`sandbox` ou `live`) e `request_id` são
+persistidos para receber feedback. `/labels` exige essa chave, uma lista de
+labels válidas e um objeto `outcome` por label, na mesma ordem. A associação
+alimenta a monitorização preditiva e, nos modelos que o usam, o contexto histórico.
+Sem modelo carregado, `/health` e `/classify` devolvem 503; erros de input
+devolvem 400. Outros erros são registados nos logs e têm resposta controlada.
 
-O Compose configura a API. O CI já executa testes; a integração com o MLflow,
-o registry e as restantes etapas de CI/CD e deployment ainda estão em
-preparação. Os dados e modelos gerados ficam fora do Git. O baseline é inicial
-e prevê quase sempre on_time; os resultados não demonstram utilidade operacional.
+## Carregar e executar
 
-Comandos locais:
-
-- Treino/preparação/avaliação: python train.py
-- Inferência local: python scripts/predict.py --input CAMINHO_JSON
-
-Os dados preparados e os modelos ficam fora do Git. O vencedor depende da validação. Maior macro-F1 não demonstra por si só utilidade
-operacional; precision/recall e consumo de recursos devem ser revistos.
-
-## Dockerfile de treino — entrega da parte 1
+- Local: `MODEL_PATH` aponta para o joblib; por omissão, `models/model.joblib`.
+- Registry: definir `MLFLOW_MODEL_NAME` e `MLFLOW_MODEL_VERSION` ou `MODEL_ALIAS`.
+  A versão numérica tem prioridade quando ambos estão presentes.
+- `MODEL_VERSION` identifica a revisão exposta por `/health` e não seleciona,
+  por si só, a versão do Registry. O workflow de produção fixa a versão numérica.
 
 ```bash
-docker build -f deployment/Dockerfile.train -t aail-train .
-mkdir -p data models reports
-docker run --rm \
-  -v "$(cd ./dataset && pwd):/data:ro" \
-  -v "$PWD/data:/app/data" \
-  -v "$PWD/models:/app/models" \
-  -v "$PWD/reports:/app/reports" \
-  aail-train
+uv run --frozen python scripts/predict.py --input examples/classify_request.json
+docker compose up --build flask_app
 ```
 
-Os três mounts de saída preservam os Parquet, o modelo e as métricas após a
-remoção do container. --retrain pode ser acrescentado para repetir o ajuste.
-O relatório em Markdown também fica em reports/generated/baseline/summary.md.
-Este container só prepara, treina e avalia: não expõe portas nem arranca serviços.
-Para executar treino e API com Compose, consulte a secção Docker Compose do
-README. O serviço de treino é opcional e utiliza o perfil `training`.
+O Compose local publica a API em `localhost:8081`; o deploy publica a porta 9000
+na VM e usa 9001 para testes temporários de staging. O serviço local monta
+`./models` em leitura e o volume `leaderboard-data`; o deploy usa o volume
+persistente `flight-delay-leaderboard`. Não são o mesmo volume.
+
+Para treino em container, com CSV recuperados e variáveis MLflow configuradas
+(ou acrescentando `--no-tracking` ao comando de treino):
+
+```bash
+docker compose --profile training run --build --rm train
+```
+
+O perfil lê `./dataset` (`DATASET_DIR` permite outra pasta) e preserva saídas em
+`data/`, `models/` e `reports/`. Ver [treino](baseline-workflow.md),
+[pipeline](pipeline.md) e [monitorização](monitoring.md) para os restantes fluxos.

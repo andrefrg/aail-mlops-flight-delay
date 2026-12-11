@@ -1,78 +1,60 @@
 # Auditoria inicial dos dados
 
-O notebook `notebooks/01_data_audit.ipynb` explica os objetivos, cálculos,
-resultados e limitações. A implementação reutilizável está em
-`src/flight_delay/data/audit.py`, com entrada CLI em `scripts/audit_data.py`.
+`notebooks/01_data_audit.ipynb` apresenta a análise inicial. A lógica reutilizável
+está em `src/flight_delay/data/audit.py`, com CLI em `scripts/audit_data.py`.
+A auditoria não altera os CSV nem treina modelos. O notebook conserva saídas
+agregadas para leitura; afirmações sobre decisões futuras pertencem à fase
+inicial. As regras adotadas depois estão em [baseline-workflow.md](baseline-workflow.md).
 
-## Ambiente local
+## Executar
 
-Python 3.11 ou superior. Se já usares Anaconda com pandas, numpy, matplotlib
-e Jupyter, podes usar esse ambiente e executar os testes abaixo; não é obrigatório
-criar outro ambiente. Foi validado com pandas 2.2.3/Python 3.12 e pandas
-3.0.3/Python 3.14. Para criar um ambiente separado, na raiz do repositório:
-
-```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements-audit.txt
-python -m ipykernel install --prefix .venv --name laia-audit --display-name "Python (LAIA audit)"
-python scripts/audit_data.py
-jupyter lab notebooks/01_data_audit.ipynb
-```
-
-Selecionar o kernel Python (LAIA audit). Usar python3.12 em vez de python3.11
-se essa for a versão instalada. O Python de sistema 3.9 não é suficiente.
-As dependências têm intervalos iniciais; as versões de Python/pandas/numpy
-usadas em cada auditoria ficam em summary.json.
-
-## Inputs e outputs
-
-Por omissão, os inputs são `./dataset/flights_2022.csv` e
-`./dataset/flights_2023.csv`, relativos ao repositório, independentemente da
-pasta corrente no terminal. Para outro local:
+Usar o ambiente do projeto (Python >=3.10). Para abrir notebooks, instalar também
+as dependências de `requirements-audit.txt` num ambiente apropriado.
 
 ```bash
-python scripts/audit_data.py --data-dir /caminho/dataset
+uv run --frozen python scripts/audit_data.py
 ```
 
-No notebook pode definir-se FLIGHT_DATA_DIR antes de abrir o kernel.
-Não se alteram dados originais. Os resultados completos são guardados em
-`reports/generated/data_audit/`, excluído do Git. Incluem schema, hashes,
-qualidade, ausentes brutos/elegíveis, classes, cobertura, subgrupos, contagens
-de chaves candidatas repetidas e resumo numérico de campos selecionados.
-O notebook guarda saídas agregadas para leitura mesmo sem os dados; a sua
-reexecução valida tamanho/mtime das fontes e hashes do código/política.
-Os SHA-256 das fontes são calculados pelo script, não novamente pelo notebook.
+As fontes predefinidas são `dataset/flights_2022.csv` e `dataset/flights_2023.csv`,
+relativas ao repositório, independentemente do diretório corrente. `--data-dir`
+permite outro local. No notebook, definir `FLIGHT_DATA_DIR` antes de iniciar o
+kernel para mudar a origem.
 
-A política autocontida em `configs/feature_policy.csv` inclui os 109 campos e
-as justificações, adaptadas da análise documental local de 18/10/2026 e das
-regras do enunciado presente na raiz. Os documentos externos originais não são
-dependências da execução. Estar marcado como candidato não comprova importância preditiva nem
-disponibilidade efetiva no contrato da API. Os 109 campos são revistos na tabela
-feature_review.csv. Nenhum modelo é ajustado nem é produzido dataset limpo.
+A leitura usa blocos de 100 000 linhas (ajustável com `--chunksize`).
+`reports/generated/data_audit/`, fora do Git, recebe schema, hashes, contagens
+de qualidade, ausências brutas/elegíveis, classes, cobertura e subgrupos.
+`summary.json` inclui versões e proveniência; o notebook verifica alterações
+nas fontes e política antes de reutilizar resultados, e rejeita resumos parciais.
 
-## Desempenho e duplicados
+## Interpretação
 
-A leitura é em blocos de 100 000 registos (ajustável com --chunksize).
-Os contadores exatos de cardinalidade crescem com os valores distintos.
-As chaves candidatas são contadas numa base SQLite temporária em disco; exige
-espaço livre e pode demorar. --skip-duplicates omite esse controlo e assinala-o.
-Não se verifica igualdade exata de linhas completas e não se apagam duplicados.
-Campos sem chave válida são reportados separadamente. O hash das fontes exige
-uma passagem adicional. O script pode ser interrompido; resultados só devem
-ser interpretados depois de uma execução concluída com summary.json atualizado.
+A política `configs/feature_policy.csv` revê os 109 campos e os oito inputs
+iniciais. Um campo candidato precisa de disponibilidade pré-partida confirmada
+no contrato de inferência; a classificação documental não mede importância
+preditiva. A auditoria distingue ausência estrutural, valor inválido e zero.
+ArrDelay negativo representa chegada antecipada, não ausência.
 
-## Testes
+A contagem de chaves candidatas repetidas usa SQLite temporário em disco. Uma
+repetição não prova igualdade de todas as colunas nem autoriza remoção automática.
+Campos sem chave válida são reportados separadamente. `--skip-duplicates` omite
+este controlo e assinala-o. A memória dos contadores cresce com a cardinalidade;
+os hashes completos exigem uma passagem adicional pelos CSV.
+
+Na primeira auditoria encontraram-se cinco voos elegíveis com duração prevista
+não positiva. A preparação adotou a passagem desses valores a ausência, com
+imputação aprendida apenas no treino. O notebook conserva a investigação inicial.
+
+Os controlos de qualidade podem cobrir toda a fonte; a seleção de features/modelos
+não deve usar outcomes do teste. Por omissão, o notebook mostra distribuições
+do alvo só até junho de 2023.
+
+## Verificação
 
 ```bash
-python -m unittest discover -s tests -v
-python scripts/audit_data.py --max-chunks 1 --chunksize 1000 --skip-duplicates
+PYTHONPATH=src:tests:. uv run --frozen python -m pytest tests/test_data_audit.py
+uv run --frozen python scripts/audit_data.py --max-chunks 1 --chunksize 1000 --skip-duplicates
 ```
 
-O segundo comando é um smoke test com resultados em data_audit_smoke; não é
-uma amostra representativa. O notebook recusa resumos parciais.
-
-As contagens de qualidade podem abranger todos os dados, mas a escolha de
-features/modelo não deve usar o holdout. O notebook mostra distribuições do
-alvo apenas até junho de 2023 por omissão. Não confundir mudanças descritivas
-com evidência de utilidade preditiva.
+O segundo comando é um smoke test parcial, com saída própria `data_audit_smoke`;
+não é uma amostra representativa. Interpretar a auditoria completa apenas após
+uma execução concluída e com `summary.json` atualizado.
