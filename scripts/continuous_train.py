@@ -6,12 +6,14 @@ import os
 from pathlib import Path
 import sys
 
+import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.metrics import confusion_matrix
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
 
 from flight_delay.data.audit import BASE_FEATURES
 from flight_delay.features.history import HistoricalFlightFeatures
@@ -20,20 +22,34 @@ from flight_delay.models.mlp import RegularizedTorchMLPClassifier
 from flight_delay.models.pipeline import CLASSES
 from flight_delay.models.tracking import log_selected_model
 from flight_delay.models.training import stopping_split
+from scripts.check_ct_trigger import (
+    CHECKPOINT_ARTIFACT,
+    checkpoint_key,
+    completed_batches,
+    split_live_batches,
+)
 
 
 def temporal_split(frame, fraction):
+    if not 0 < fraction < 1:
+        raise ValueError("Validation fraction must be between zero and one")
     ordered = frame.sort_values("FlightDate", kind="mergesort").reset_index(drop=True)
     dates = ordered["FlightDate"].unique()
-    if len(dates) >= 2:
-        val_days = max(1, int(math.ceil(len(dates) * fraction)))
-        cutoff = dates[-val_days]
-        train_part = ordered.loc[ordered["FlightDate"].lt(cutoff)].copy()
-        val_part = ordered.loc[ordered["FlightDate"].ge(cutoff)].copy()
-        if not train_part.empty and not val_part.empty:
-            return train_part, val_part
-    split_at = max(1, int(len(ordered) * (1.0 - fraction)))
-    return ordered.iloc[:split_at].copy(), ordered.iloc[split_at:].copy()
+    val_days = math.ceil(len(dates) * fraction)
+    if len(dates) <= val_days:
+        raise ValueError("CT requires distinct training and stopping dates")
+    cutoff = dates[-val_days]
+    return (ordered.loc[ordered["FlightDate"].lt(cutoff)].copy(),
+            ordered.loc[ordered["FlightDate"].ge(cutoff)].copy())
+
+
+def mean_batch_macro_f1(frame, predictions):
+    truth = frame["target"].to_numpy()
+    predictions = np.asarray(predictions)
+    return float(np.mean([
+        metrics(confusion_matrix(truth[indices], predictions[indices], labels=CLASSES))["macro_f1"]
+        for indices in frame.groupby("request_id").indices.values()
+    ]))
 
 
 def fit_retrained(model, historical, live_train):
@@ -84,7 +100,7 @@ def main():
     args = parser.parse_args()
 
     tracking_uri = os.environ["MLFLOW_TRACKING_URI"]
-    experiment_name = os.environ.get("MLFLOW_EXPERIMENT_NAME", "voos-classification")
+    experiment_name = os.environ.get("MLFLOW_EXPERIMENT_NAME") or "voos-classification"
     model_name = os.environ["MLFLOW_MODEL_NAME"]
     mlflow.set_tracking_uri(tracking_uri)
     mlflow.set_experiment(experiment_name)
@@ -99,8 +115,12 @@ def main():
 
     historical = pd.read_parquet(args.prepared_dir / "monthly_sample.parquet")
     historical = historical.loc[historical["FlightDate"].lt("2023-06-24"), [*BASE_FEATURES, "target"]].copy()
-    live = pd.read_parquet(args.live_data)[[*BASE_FEATURES, "target"]].copy()
-    live_train, live_val = temporal_split(live, args.val_fraction)
+    live = pd.read_parquet(args.live_data)
+    live_train, live_val = split_live_batches(live, args.val_fraction)
+    snapshot = completed_batches(client, experiment_name, model_name)
+    for part in (live_train, live_val):
+        batches = part[["request_id", "batch_signature"]].drop_duplicates()
+        snapshot.update(batches.set_index("request_id")["batch_signature"].to_dict())
 
     prod_preds = prod_model.predict(live_val[BASE_FEATURES])
     prod_res = metrics(confusion_matrix(live_val["target"], prod_preds, labels=CLASSES))
@@ -109,11 +129,14 @@ def main():
     new_preds = retrained.predict(live_val[BASE_FEATURES])
     new_res = metrics(confusion_matrix(live_val["target"], new_preds, labels=CLASSES))
 
-    approved = new_res["macro_f1"] > prod_res["macro_f1"]
+    prod_batch_f1 = mean_batch_macro_f1(live_val, prod_preds)
+    new_batch_f1 = mean_batch_macro_f1(live_val, new_preds)
+    approved = new_batch_f1 > prod_batch_f1
+    val_batches = live_val["request_id"].nunique()
     print(
-        f"CT live validation ({len(live_val):,} rows): "
-        f"prod v{prod_mv.version}={prod_res['macro_f1']:.6f} vs "
-        f"retrained={new_res['macro_f1']:.6f} -> approved={approved}",
+        f"CT mean macro-F1 by batch ({val_batches} batches, {len(live_val):,} rows): "
+        f"prod v{prod_mv.version}={prod_batch_f1:.6f} vs "
+        f"retrained={new_batch_f1:.6f} -> approved={approved}",
         flush=True,
     )
 
@@ -127,12 +150,16 @@ def main():
                 "live_total_rows": len(live),
                 "live_train_rows": len(live_train),
                 "live_val_rows": len(live_val),
+                "live_val_batches": val_batches,
             }
         )
         logged_metrics = {
             "production_live_macro_f1": prod_res["macro_f1"],
             "retrained_live_macro_f1": new_res["macro_f1"],
             "macro_f1_delta": new_res["macro_f1"] - prod_res["macro_f1"],
+            "production_live_batch_macro_f1_mean": prod_batch_f1,
+            "retrained_live_batch_macro_f1_mean": new_batch_f1,
+            "batch_macro_f1_mean_delta": new_batch_f1 - prod_batch_f1,
             "retrained_live_accuracy": new_res["accuracy"],
             "production_live_severe_recall": prod_res["classes"]["severe_delay"]["recall"],
             "retrained_live_severe_recall": new_res["classes"]["severe_delay"]["recall"],
@@ -167,6 +194,8 @@ def main():
             client.set_registered_model_alias(model_name, "ct-candidate", candidate_version)
             print(f"Registada versão CT v{candidate_version} (alias ct-candidate).", flush=True)
         mlflow.log_metrics(logged_metrics)
+        mlflow.log_dict(snapshot, CHECKPOINT_ARTIFACT)
+        mlflow.set_tag("ct_checkpoint", checkpoint_key(model_name))
 
     write_outputs(
         {
