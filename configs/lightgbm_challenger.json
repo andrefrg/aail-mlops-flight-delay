@@ -1,0 +1,58 @@
+{
+  "seed": 42,
+  "years": [
+    2022,
+    2023
+  ],
+  "chunksize": 100000,
+  "sample_per_month": 30000,
+  "gap_days": 7,
+  "features": [
+    "FlightDate",
+    "Reporting_Airline",
+    "Origin",
+    "Dest",
+    "CRSDepTime",
+    "CRSArrTime",
+    "CRSElapsedTime",
+    "Distance"
+  ],
+  "validation_start": "2023-01-01",
+  "holdout_start": "2023-07-01",
+  "end_exclusive": "2024-01-01",
+  "folds": [
+    {
+      "name": "2022_Q4",
+      "validation_start": "2022-10-01",
+      "validation_end": "2023-01-01"
+    },
+    {
+      "name": "2023_Q1",
+      "validation_start": "2023-01-01",
+      "validation_end": "2023-04-01"
+    },
+    {
+      "name": "2023_Q2",
+      "validation_start": "2023-04-01",
+      "validation_end": "2023-07-01"
+    }
+  ],
+  "variants": [
+    {
+      "name": "lgbm_enriched_tuned",
+      "estimator": "TunedLGBMClassifier",
+      "feature_set": "schedule_enriched",
+      "n_estimators": 600,
+      "num_leaves": 63,
+      "learning_rate": 0.05,
+      "min_child_samples": 50,
+      "subsample": 0.8,
+      "colsample_bytree": 0.8,
+      "early_stopping_rounds": 40,
+      "tune_thresholds": true,
+      "validation_fraction": 0.15,
+      "validation_gap_days": 7
+    }
+  ],
+  "selection_metric": "mean_validation_macro_f1"
+}
