@@ -162,6 +162,7 @@ jobs:
             -e MLFLOW_MODEL_NAME -e "MODEL_ALIAS=$COMMIT_SHA" \
             -e REFERENCE_PROFILE_PATH=/app/data/monitoring/reference.json \
             --entrypoint python "$training_image" scripts/download_reference_profile.py
+          docker rmi "$training_image" || true
 
       - name: Publicar e testar a API de produção
         id: deploy-api
@@ -223,6 +224,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Libertar imagens Docker não utilizadas
+        run: docker image prune -af || true
 
       - name: Confirmar margem para monitorização
         shell: bash
