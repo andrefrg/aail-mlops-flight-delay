@@ -98,7 +98,7 @@ def main():
         return
 
     historical = pd.read_parquet(args.prepared_dir / "monthly_sample.parquet")
-    historical = historical[[*BASE_FEATURES, "target"]].copy()
+    historical = historical.loc[historical["FlightDate"].lt("2023-06-24"), [*BASE_FEATURES, "target"]].copy()
     live = pd.read_parquet(args.live_data)[[*BASE_FEATURES, "target"]].copy()
     live_train, live_val = temporal_split(live, args.val_fraction)
 
