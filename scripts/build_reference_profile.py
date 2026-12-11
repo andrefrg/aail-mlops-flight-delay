@@ -12,11 +12,33 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from flight_delay.data.audit import sha256
 from flight_delay.monitoring.quality import build_reference
 
 
 NUMERIC = ["Distance", "CRSDepTime", "CRSArrTime", "CRSElapsedTime"]
 CATEGORICAL = ["Reporting_Airline", "Origin", "Dest"]
+
+
+def backfill_production(client, model_name, sample, config, profile_path):
+    production = client.get_registered_model(model_name).aliases.get("production")
+    if production is None:
+        return
+
+    version = client.get_model_version(model_name, production)
+    if not version.run_id:
+        return
+    artifacts = client.list_artifacts(version.run_id, "selection")
+    if any(item.path == "selection/reference.json" for item in artifacts):
+        return
+
+    tags = client.get_run(version.run_id).data.tags
+    if (
+        tags.get("data_manifest_sha256") == sha256(sample.with_name("manifest.json"))
+        and tags.get("config_sha256") == sha256(config)
+    ):
+        client.log_artifact(version.run_id, str(profile_path), artifact_path="selection")
+        print(f"Attached missing reference profile to production v{production}")
 
 
 def build_profile(sample_path, config_path):
@@ -64,6 +86,7 @@ def main():
         "--model-alias",
         help="Also attach the profile to the MLflow run behind this registered-model alias.",
     )
+    parser.add_argument("--backfill-production", action="store_true")
     parser.add_argument(
         "--model-name",
         default=os.environ.get("MLFLOW_MODEL_NAME"),
@@ -93,6 +116,8 @@ def main():
             f"Attached profile to {model_name}@{args.model_alias} "
             f"(run {version.run_id}, artifact selection/reference.json)"
         )
+        if args.backfill_production:
+            backfill_production(client, model_name, args.sample, args.config, args.output)
 
 
 if __name__ == "__main__":

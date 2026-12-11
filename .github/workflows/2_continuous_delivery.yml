@@ -150,9 +150,9 @@ jobs:
             --entrypoint python \
             "$IMAGE_PREFIX/training:$IMAGE_COMMIT" scripts/build_reference_profile.py \
               --sample /app/data/processed/monthly_sample.parquet \
-              --config configs/short.json \
+              --config configs/historical_context.json \
               --output /tmp/reference.json \
-              --model-alias "$IMAGE_COMMIT"
+              --model-alias "$IMAGE_COMMIT" --backfill-production
 
       - name: Obter imagem da API
         id: serving

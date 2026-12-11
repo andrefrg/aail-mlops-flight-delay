@@ -329,16 +329,15 @@ def create_app(model=None, max_batch_size=None):
         if app.config["MONITORING_ENABLED"]:
             try:
                 reference = quality.load_reference(app.config["REFERENCE_PROFILE_PATH"])
-                if reference is not None:
-                    quality.process_labels(
-                        app.config["MONITORING_DB_PATH"],
-                        app.config["LEADERBOARD_DB_PATH"],
-                        key[0],
-                        key[1],
-                        labels,
-                        reference,
-                    )
-                    app.config["MONITORING_WRITE_OK"] = True
+                quality.process_labels(
+                    app.config["MONITORING_DB_PATH"],
+                    app.config["LEADERBOARD_DB_PATH"],
+                    key[0],
+                    key[1],
+                    labels,
+                    reference,
+                )
+                app.config["MONITORING_WRITE_OK"] = True
             except (OSError, sqlite3.Error):
                 app.config["MONITORING_WRITE_OK"] = False
                 LOGGER.exception("Unable to persist label quality monitoring")

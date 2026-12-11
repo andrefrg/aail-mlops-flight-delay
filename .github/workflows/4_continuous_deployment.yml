@@ -243,6 +243,13 @@ jobs:
           # Não criar um volume vazio se o volume da API não existir.
           docker volume inspect flight-delay-leaderboard >/dev/null
 
+      - name: Recuperar o perfil de referência da API ativa
+        if: needs.deploy-prod.result == 'skipped'
+        continue-on-error: true
+        run: |
+          docker exec -i flight-delay-api sh -c \
+            'test -s /app/data/monitoring/reference.json || python -' < scripts/download_reference_profile.py
+
       - name: Criar configuração do monitor
         shell: bash
         env:
