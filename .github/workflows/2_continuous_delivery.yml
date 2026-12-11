@@ -70,7 +70,7 @@ jobs:
       serving_image: ${{ steps.serving.outputs.image }}
     env:
       SERVING_CONTAINER: flight-delay-api-${{ github.run_id }}-${{ github.run_attempt }}
-      TRAINING_CONFIG: configs/tuned_candidates.json
+      TRAINING_CONFIG: configs/xgboost_ebm.json
     steps:
       - name: Obter o commit da imagem publicada pelo CI
         uses: actions/download-artifact@v4

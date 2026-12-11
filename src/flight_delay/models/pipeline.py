@@ -36,6 +36,7 @@ from flight_delay.models.mlp import (
     TorchMLPClassifier,
 )
 from flight_delay.models.ordinal import OrdinalLGBMClassifier
+from flight_delay.models.xgboost import FlightXGBClassifier
 
 CLASSES = ["on_time", "moderate_delay", "severe_delay"]
 HISTORY_FEATURE_SETS = ("schedule_pressure", "historical_risk", "historical_context")
@@ -210,9 +211,42 @@ def make_pipeline(variant, config):
             random_state=config.get("seed", 42),
             verbose=-1,
         )
+    elif estimator == "FlightXGBClassifier":
+        model = FlightXGBClassifier(
+            feature_types=("c",) * len(categories) + ("q",) * (
+                len(numerics) + len(historical_numerics)
+            ),
+            n_estimators=variant.get("n_estimators", 300),
+            max_depth=variant.get("max_depth", 6),
+            learning_rate=variant.get("learning_rate", 0.05),
+            class_weight=variant.get("class_weight"),
+            n_jobs=variant.get("n_jobs", 2),
+            random_state=config.get("seed", 42),
+        )
+    elif estimator == "ExplainableBoostingClassifier":
+        from interpret.glassbox import ExplainableBoostingClassifier
+
+        model = ExplainableBoostingClassifier(
+            feature_types=["nominal"] * len(categories) + ["continuous"] * (
+                len(numerics) + len(historical_numerics)
+            ),
+            max_rounds=variant.get("max_rounds", 500),
+            learning_rate=variant.get("learning_rate", 0.04),
+            interactions=0,
+            validation_size=0,
+            outer_bags=1,
+            n_jobs=variant.get("n_jobs", 2),
+            random_state=config.get("seed", 42),
+        )
     else:
         raise ValueError(f"Unsupported estimator: {estimator}")
-    if estimator in ("HistGradientBoostingClassifier", "TunedLGBMClassifier"):
+    if estimator == "ExplainableBoostingClassifier":
+        encoding = ColumnTransformer(
+            [("categorical", "passthrough", categories),
+             ("numeric", "passthrough", numerics + historical_numerics)],
+            verbose_feature_names_out=False,
+        ).set_output(transform="pandas")
+    elif estimator in ("HistGradientBoostingClassifier", "TunedLGBMClassifier", "FlightXGBClassifier"):
         encoder_kwargs = {
             "handle_unknown": "use_encoded_value",
             "unknown_value": np.nan,  # valores nunca vistos tratados como em falta

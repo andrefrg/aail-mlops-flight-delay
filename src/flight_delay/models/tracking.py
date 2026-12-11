@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from flight_delay.models.pipeline import make_pipeline
+from flight_delay.models.xgboost import XGBOOST_PACKAGE
 
 VALIDATION_METRICS = [
     "accuracy",
@@ -29,6 +30,12 @@ def log_selected_model(mlflow, model, code_path):
     elif estimator == "CatBoostClassifier":
         trusted_types.append("flight_delay.models.catboost.CatBoostClassifier")
         runtime_packages.append("catboost")
+    elif estimator == "FlightXGBClassifier":
+        trusted_types.append("flight_delay.models.xgboost.FlightXGBClassifier")
+        runtime_packages.append(XGBOOST_PACKAGE)
+    elif estimator == "ExplainableBoostingClassifier":
+        trusted_types.append("interpret.glassbox._ebm._ebm.ExplainableBoostingClassifier")
+        runtime_packages.append("interpret-core")
     elif estimator in (
         "TorchMLPClassifier",
         "TorchAutoencoderClassifier",

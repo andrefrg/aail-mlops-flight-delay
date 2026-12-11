@@ -1,0 +1,80 @@
+{
+  "seed": 42,
+  "years": [
+    2022,
+    2023
+  ],
+  "chunksize": 100000,
+  "sample_per_month": 30000,
+  "gap_days": 7,
+  "features": [
+    "FlightDate",
+    "Reporting_Airline",
+    "Origin",
+    "Dest",
+    "CRSDepTime",
+    "CRSArrTime",
+    "CRSElapsedTime",
+    "Distance"
+  ],
+  "validation_start": "2023-01-01",
+  "holdout_start": "2023-07-01",
+  "end_exclusive": "2024-01-01",
+  "folds": [
+    {
+      "name": "2022_Q4",
+      "validation_start": "2022-10-01",
+      "validation_end": "2023-01-01"
+    },
+    {
+      "name": "2023_Q1",
+      "validation_start": "2023-01-01",
+      "validation_end": "2023-04-01"
+    },
+    {
+      "name": "2023_Q2",
+      "validation_start": "2023-04-01",
+      "validation_end": "2023-07-01"
+    }
+  ],
+  "variants": [
+    {
+      "name": "xgboost_baseline",
+      "estimator": "FlightXGBClassifier",
+      "feature_set": "baseline",
+      "n_estimators": 300,
+      "max_depth": 6,
+      "learning_rate": 0.05
+    },
+    {
+      "name": "xgboost_baseline_weighted",
+      "estimator": "FlightXGBClassifier",
+      "feature_set": "baseline",
+      "n_estimators": 300,
+      "max_depth": 6,
+      "learning_rate": 0.05,
+      "class_weight": {
+        "on_time": 1,
+        "moderate_delay": 1.5,
+        "severe_delay": 2.5
+      }
+    },
+    {
+      "name": "xgboost_enriched",
+      "estimator": "FlightXGBClassifier",
+      "feature_set": "schedule_enriched",
+      "n_estimators": 300,
+      "max_depth": 6,
+      "learning_rate": 0.05
+    },
+    {
+      "name": "ebm_baseline",
+      "estimator": "ExplainableBoostingClassifier",
+      "feature_set": "baseline",
+      "max_rounds": 500,
+      "learning_rate": 0.04
+    }
+  ],
+  "selection_metric": "mean_validation_macro_f1",
+  "output_namespace": "xgboost_ebm"
+}
