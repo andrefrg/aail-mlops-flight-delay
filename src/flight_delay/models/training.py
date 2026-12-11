@@ -23,6 +23,7 @@ from flight_delay.features.history import (
 )
 from flight_delay.models.evaluation import daily_delay_history, evaluate, subgroup_table
 from flight_delay.models.pipeline import CLASSES, make_pipeline
+from flight_delay.models.xgboost import XGBOOST_PACKAGE
 
 DATA = ROOT / "data/processed"
 MODELS = ROOT / "models"
@@ -105,6 +106,10 @@ def provenance(config_path, variants, data):
     estimators = {variant.get("estimator") for variant in variants}
     if "CatBoostClassifier" in estimators:
         packages.append("catboost")
+    if "FlightXGBClassifier" in estimators:
+        packages.append(XGBOOST_PACKAGE)
+    if "ExplainableBoostingClassifier" in estimators:
+        packages.append("interpret-core")
     if estimators.intersection(
         {"TorchMLPClassifier", "TorchAutoencoderClassifier", "RegularizedTorchMLPClassifier"}
     ):
