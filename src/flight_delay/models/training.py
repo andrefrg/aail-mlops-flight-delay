@@ -109,7 +109,7 @@ def provenance(config_path, variants, data):
         {"TorchMLPClassifier", "TorchAutoencoderClassifier", "RegularizedTorchMLPClassifier"}
     ):
         packages.append("torch")
-    if estimators.intersection({"LGBMClassifier", "OrdinalLGBMClassifier"}):
+    if estimators.intersection({"LGBMClassifier", "OrdinalLGBMClassifier", "TunedLGBMClassifier"}):
         packages.append("lightgbm")
     return {
         "created_utc": datetime.now(timezone.utc).isoformat(),
@@ -212,7 +212,11 @@ def fit(model, frame, feature_columns=BASE_FEATURES, *, history=None, cutoff=Non
         feature_options = {}
         if isinstance(model["features"], HistoricalFlightFeatures):
             feature_options = {"history": history, "cutoff": cutoff}
-        if isinstance(classifier, RegularizedTorchMLPClassifier):
+        needs_validation = isinstance(classifier, RegularizedTorchMLPClassifier) or (
+            getattr(classifier, "early_stopping_rounds", None) is not None
+            or getattr(classifier, "tune_thresholds", False)
+        )
+        if needs_validation:
             inner, stopping, stopping_info = stopping_split(
                 frame, classifier.validation_fraction, classifier.validation_gap_days
             )
@@ -226,7 +230,9 @@ def fit(model, frame, feature_columns=BASE_FEATURES, *, history=None, cutoff=Non
             features = model["features"]
             if isinstance(features, PreviousDayRiskFeatures):
                 context = features.transform_with_history(stopping[feature_columns], history)
-                stopping_inputs = preprocessing[1:].transform(context)
+                stopping_inputs = (
+                    preprocessing[1:].transform(context) if len(preprocessing) > 1 else context
+                )
             else:
                 stopping_inputs = preprocessing.transform(stopping[feature_columns])
             classifier.fit(
@@ -234,11 +240,12 @@ def fit(model, frame, feature_columns=BASE_FEATURES, *, history=None, cutoff=Non
                 inner["target"].astype(str),
                 validation_data=(stopping_inputs, stopping["target"].astype(str)),
             )
-            stopping_info.update(
-                best_epoch=classifier.best_epoch_,
-                early_stopping_macro_f1=classifier.best_validation_macro_f1_,
-                stopped_early=classifier.stopped_early_,
-            )
+            if hasattr(classifier, "best_epoch_"):
+                stopping_info["best_epoch"] = classifier.best_epoch_
+            if hasattr(classifier, "best_validation_macro_f1_"):
+                stopping_info["early_stopping_macro_f1"] = classifier.best_validation_macro_f1_
+            if hasattr(classifier, "stopped_early_"):
+                stopping_info["stopped_early"] = classifier.stopped_early_
         else:
             model.fit(
                 frame[feature_columns], frame["target"].astype(str),

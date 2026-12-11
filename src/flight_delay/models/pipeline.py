@@ -19,6 +19,8 @@ from flight_delay.features.build import (
     ExtendedRawFlightFeatures,
     FlightFeatures,
     LEGACY_RAW_ALIASES,
+    SCHEDULE_NUMERIC_COLUMNS,
+    ScheduleFlightFeatures,
     categorical_columns,
     legacy_feature_schema,
     numeric_columns,
@@ -27,6 +29,7 @@ from flight_delay.features.history import (
     HistoricalFlightFeatures, PRESSURE_COLUMNS, PreviousDayRiskFeatures, RISK_COLUMNS,
 )
 from flight_delay.models.catboost import CatBoostClassifier
+from flight_delay.models.lgbm import TunedLGBMClassifier
 from flight_delay.models.mlp import (
     RegularizedTorchMLPClassifier,
     TorchAutoencoderClassifier,
@@ -40,7 +43,12 @@ HISTORY_FEATURE_SETS = ("schedule_pressure", "historical_risk", "historical_cont
 
 def make_pipeline(variant, config):
     feature_set = variant.get("feature_set", "baseline")
-    if feature_set not in ("baseline", "extended_raw", *HISTORY_FEATURE_SETS):
+    if feature_set not in (
+        "baseline",
+        "schedule_enriched",
+        "extended_raw",
+        *HISTORY_FEATURE_SETS,
+    ):
         raise ValueError(f"Unsupported feature set: {feature_set}")
     if variant["name"] == "majority":
         return Pipeline(
@@ -54,6 +62,9 @@ def make_pipeline(variant, config):
     numerics = numeric_columns()
     historical_numerics = []
     features = FlightFeatures()
+    if feature_set == "schedule_enriched":
+        features = ScheduleFlightFeatures()
+        numerics += list(SCHEDULE_NUMERIC_COLUMNS)
     if feature_set in HISTORY_FEATURE_SETS:
         pressure = feature_set != "historical_risk"
         risk = feature_set != "schedule_pressure"
@@ -84,6 +95,10 @@ def make_pipeline(variant, config):
             auto_class_weights=variant.get("auto_class_weights"),
             thread_count=variant.get("thread_count", 2),
             random_seed=config.get("seed", 42),
+            early_stopping_rounds=variant.get("early_stopping_rounds"),
+            tune_thresholds=variant.get("tune_thresholds", False),
+            validation_fraction=variant.get("validation_fraction", 0.15),
+            validation_gap_days=variant.get("validation_gap_days", config.get("gap_days", 7)),
         )
         return Pipeline([("features", features), ("classifier", model)])
     if estimator in (
@@ -177,21 +192,38 @@ def make_pipeline(variant, config):
             random_state=config.get("seed", 42),
             verbose=-1,
         )
+    elif estimator == "TunedLGBMClassifier":
+        model = TunedLGBMClassifier(
+            n_estimators=variant.get("n_estimators", 500),
+            num_leaves=variant.get("num_leaves", 63),
+            learning_rate=variant.get("learning_rate", 0.05),
+            min_child_samples=variant.get("min_child_samples", 50),
+            subsample=variant.get("subsample", 0.8),
+            colsample_bytree=variant.get("colsample_bytree", 0.8),
+            class_weight=variant.get("class_weight"),
+            categorical_feature=list(range(len(categories))),
+            early_stopping_rounds=variant.get("early_stopping_rounds"),
+            tune_thresholds=variant.get("tune_thresholds", False),
+            validation_fraction=variant.get("validation_fraction", 0.15),
+            validation_gap_days=variant.get("validation_gap_days", config.get("gap_days", 7)),
+            n_jobs=variant.get("n_jobs", 2),
+            random_state=config.get("seed", 42),
+            verbose=-1,
+        )
     else:
         raise ValueError(f"Unsupported estimator: {estimator}")
-    if estimator == "HistGradientBoostingClassifier":
+    if estimator in ("HistGradientBoostingClassifier", "TunedLGBMClassifier"):
+        encoder_kwargs = {
+            "handle_unknown": "use_encoded_value",
+            "unknown_value": np.nan,  # valores nunca vistos tratados como em falta
+            "encoded_missing_value": np.nan,
+            "dtype": np.float64,
+        }
+        if estimator == "HistGradientBoostingClassifier":
+            encoder_kwargs["max_categories"] = 254  # HistGB aceita no máximo 255 categorias
         encoding = ColumnTransformer(
             [
-                (
-                    "categorical",
-                    OrdinalEncoder(
-                        handle_unknown="use_encoded_value",
-                        unknown_value=np.nan,  # valores nunca vistos tratados como em falta
-                        max_categories=254,  # HistGB aceita no máximo 255 categorias
-                        dtype=np.float64,
-                    ),
-                    categories,
-                ),
+                ("categorical", OrdinalEncoder(**encoder_kwargs), categories),
                 ("numeric", "passthrough", numerics + historical_numerics),
             ],
             remainder="drop",

@@ -62,6 +62,17 @@ def model_feature_set(client, model):
     return "baseline"
 
 
+HISTORY_FEATURE_SETS = frozenset({"schedule_pressure", "historical_risk", "historical_context"})
+
+
+def evaluation_protocol(feature_set):
+    if feature_set in HISTORY_FEATURE_SETS:
+        return "history"
+    if feature_set == "extended_raw":
+        return "extended_raw"
+    return "pre_departure"
+
+
 def compare_production(client, model_name, commit):
     candidate = client.get_model_version_by_alias(model_name, commit)
     candidate_version = str(candidate.version)
@@ -85,9 +96,9 @@ def compare_production(client, model_name, commit):
     production = client.get_model_version(model_name, version)
     candidate_features = model_feature_set(client, candidate)
     production_features = model_feature_set(client, production)
-    if candidate_features != production_features:
+    if evaluation_protocol(candidate_features) != evaluation_protocol(production_features):
         print(
-            f"Mudança de feature_set ({production_features} -> {candidate_features}); "
+            f"Mudança de protocolo ({production_features} -> {candidate_features}); "
             "métricas offline não comparáveis. Candidato aprovado."
         )
         decision["approved"] = "true"
