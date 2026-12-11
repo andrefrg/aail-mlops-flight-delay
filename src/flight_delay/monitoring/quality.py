@@ -333,10 +333,14 @@ def record_labels(path, mode, request_id, instances, predictions, labels, refere
         for instance, actual, predicted in zip(instances, labels, predictions):
             if not isinstance(instance, dict):
                 continue
-            columns = set(instance)
             actual_text = str(actual)
             predicted_text = str(predicted)
-            confusion[("all", "all", actual_text, predicted_text)] = confusion.get(("all", "all", actual_text, predicted_text), 0) + 1
+            key = ("all", "all", actual_text, predicted_text)
+            confusion[key] = confusion.get(key, 0) + 1
+            if reference is None:
+                continue
+
+            columns = set(instance)
             airline_column = reference.column_for("airline", columns)
             if airline_column:
                 subgroup = reference.subgroup("airline", instance.get(airline_column))

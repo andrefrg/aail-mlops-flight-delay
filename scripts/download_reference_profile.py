@@ -2,26 +2,29 @@
 
 import os
 import shutil
-import sys
 from pathlib import Path
 
 
 def main():
     model_name = os.environ.get("MLFLOW_MODEL_NAME")
     alias = os.environ.get("MODEL_ALIAS")
+    registry_version = os.environ.get("MLFLOW_MODEL_VERSION")
     target = Path(os.environ.get(
         "REFERENCE_PROFILE_PATH",
         "/app/data/monitoring/reference.json",
     ))
     temporary = target.with_name(target.name + ".tmp")
     try:
-        if not model_name or not alias:
-            raise RuntimeError("model name or alias is missing")
+        if not model_name or not (alias or registry_version):
+            raise RuntimeError("model name or version is missing")
         target.parent.mkdir(parents=True, exist_ok=True)
         import mlflow
         mlflow.set_tracking_uri(os.environ["MLFLOW_TRACKING_URI"])
         client = mlflow.MlflowClient()
-        version = client.get_model_version_by_alias(model_name, alias)
+        if registry_version:
+            version = client.get_model_version(model_name, registry_version)
+        else:
+            version = client.get_model_version_by_alias(model_name, alias)
         artifact = Path(client.download_artifacts(version.run_id, "selection/reference.json"))
         shutil.copyfile(artifact, temporary)
         temporary.replace(target)

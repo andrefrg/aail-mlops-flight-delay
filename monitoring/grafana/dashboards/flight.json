@@ -177,6 +177,17 @@
       ]
     },
     {
+      "id": 16,
+      "title": "Macro-F1 e F1 por classe (6 h)",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "flight-prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "flight:macro_f1:ratio6h{mode=\"$mode\",dimension=\"all\",subgroup=\"all\"}", "legendFormat": "Macro-F1"},
+        {"refId": "B", "expr": "flight:f1:ratio6h{mode=\"$mode\",dimension=\"all\",subgroup=\"all\"}", "legendFormat": "{{class}}"}
+      ]
+    },
+    {
       "id": 8,
       "title": "PSI por feature",
       "type": "timeseries",
