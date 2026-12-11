@@ -37,7 +37,7 @@ autenticação: restringe o acesso exposto com firewall/regras de rede. O Grafan
 continua a exigir a password configurada. O túnel SSH continua a funcionar:
 
 ```bash
-ssh -L 3000:localhost:3000 -L 9090:localhost:9090 user@vm03-deploy
+ssh -L 3000:localhost:3000 -L 9090:localhost:9090 admin@vm03-deploy
 ```
 
 ```bash
