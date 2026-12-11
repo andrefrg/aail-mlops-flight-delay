@@ -87,6 +87,7 @@ def _hhmm_to_minutes(series):
 
 
 SCHEDULE_NUMERIC_COLUMNS = ("dep_minutes", "arr_minutes", "scheduled_speed")
+ROUTE_CATEGORICAL_COLUMNS = ("route", "carrier_route")
 
 
 class ScheduleFlightFeatures(FlightFeatures):
@@ -98,6 +99,18 @@ class ScheduleFlightFeatures(FlightFeatures):
         output["dep_minutes"] = _hhmm_to_minutes(frame["CRSDepTime"])
         output["arr_minutes"] = _hhmm_to_minutes(frame["CRSArrTime"])
         output["scheduled_speed"] = (output["Distance"] / output["CRSElapsedTime"]).astype(float)
+        return output
+
+
+class RouteFlightFeatures(ScheduleFlightFeatures):
+    """Derive directed route and operating carrier by route from scheduled inputs."""
+
+    def transform(self, X):
+        output = super().transform(X)
+        route = output["Origin"].astype("string").str.cat(output["Dest"].astype("string"), sep="|")
+        carrier_route = output["Reporting_Airline"].astype("string").str.cat(route, sep="|")
+        for column, values in zip(ROUTE_CATEGORICAL_COLUMNS, (route, carrier_route)):
+            output[column] = values.astype(object).where(values.notna(), np.nan)
         return output
 
 
