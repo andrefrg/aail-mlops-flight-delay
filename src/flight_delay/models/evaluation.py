@@ -8,6 +8,7 @@ import pandas as pd
 from sklearn.metrics import confusion_matrix
 
 from flight_delay.data.audit import BASE_FEATURES
+from flight_delay.features.history import DailyDelayHistory, PreviousDayRiskFeatures
 from flight_delay.models.pipeline import CLASSES
 
 
@@ -57,17 +58,41 @@ def parquet_files(data, start, end):
             yield path
 
 
-def evaluate(models, data, start, end, subgroup=False, *, feature_columns=BASE_FEATURES):
+def daily_delay_history(data, start, end):
+    first_reference = (pd.Timestamp(start) - pd.Timedelta(days=1)).date().isoformat()
+    last_reference = (pd.Timestamp(end) - pd.Timedelta(days=2)).date().isoformat()
+    return DailyDelayHistory(parquet_files(data, first_reference, last_reference))
+
+
+def evaluate(models, data, start, end, subgroup=False, *, feature_columns=BASE_FEATURES,
+             previous_day_history=None):
     matrices = {name: np.zeros((3, 3), dtype=np.int64) for name in models}
     groups = defaultdict(lambda: np.zeros((3, 3), dtype=np.int64))
+    daily_features = {
+        name: model.named_steps["features"]
+        for name, model in models.items()
+        if isinstance(getattr(model, "named_steps", {}).get("features"), PreviousDayRiskFeatures)
+    }
+    if daily_features and previous_day_history is None:
+        previous_day_history = daily_delay_history(data, start, end)
     for path in parquet_files(data, start, end):
         frame = pd.read_parquet(path)
         frame = frame.loc[frame["FlightDate"].ge(start) & frame["FlightDate"].lt(end)]
         if frame.empty:
             continue
         truth = frame["target"].astype(str).to_numpy()
+        inputs = frame[feature_columns]
+        replay_inputs = {}
         for name, model in models.items():
-            predicted = model.predict(frame[feature_columns])
+            if name in daily_features:
+                features = daily_features[name]
+                if features.prior_strength not in replay_inputs:
+                    replay_inputs[features.prior_strength] = features.transform_with_history(
+                        inputs, previous_day_history
+                    )
+                predicted = model[1:].predict(replay_inputs[features.prior_strength])
+            else:
+                predicted = model.predict(inputs)
             matrices[name] += confusion_matrix(truth, predicted, labels=CLASSES)
             if subgroup:
                 for field in ["month", "Reporting_Airline", "Origin"]:

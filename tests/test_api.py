@@ -11,12 +11,16 @@ from unittest import mock
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.dummy import DummyClassifier
+from sklearn.pipeline import Pipeline
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from scripts.app import create_app, load_model
 from flight_delay.data.audit import BASE_FEATURES
+from flight_delay.features.history import DailyDelayHistory, KEY_SEPARATOR, PreviousDayRiskFeatures
+from flight_delay.leaderboard import LeaderboardDelayHistory, store_batch
 from flight_delay.models.pipeline import make_pipeline
 
 TRAIN_DATA_PATH = ROOT / "data" / "processed" / "monthly_sample.parquet"
@@ -330,6 +334,68 @@ class LeaderboardLabelsTests(unittest.TestCase):
                 reply = self.client.post("/labels", json={**self.payload, **changes})
                 self.assertEqual(reply.status_code, 400)
         self.assertFalse(self.database.exists())
+
+    def test_classify_uses_only_received_outcomes_from_yesterday_and_same_mode(self):
+        source = flight(FlightDate="2025-05-14")
+        # Training starts with missing history. Production receives it via /labels.
+        inputs = pd.DataFrame([source])
+        features = PreviousDayRiskFeatures()
+        features.fit(inputs, history=DailyDelayHistory([]), cutoff="2025-05-15")
+        classifier = DummyClassifier().fit(features.transform(inputs), ["on_time"])
+
+        def classify_by_history(context):
+            severe = context["historical_severe_rate"].eq(1)
+            support = context["historical_service_count"].eq(1)
+            return np.where(severe & support, "severe_delay", "on_time")
+
+        classifier.predict = mock.Mock(side_effect=classify_by_history)
+        model = Pipeline([("features", features), ("classifier", classifier)])
+        with mock.patch.dict(os.environ, {"LEADERBOARD_DB_PATH": str(self.database)}):
+            client = create_app(model).test_client()
+
+        feedback = {
+            "mode": "sandbox", "request_id": "previous-day", "labels": ["severe_delay"],
+            "outcomes": [{"ARR_DELAY": 60}],
+        }
+        query = {"mode": "sandbox", "request_id": "query", "instances": [flight()]}
+        # Feedback can arrive before the flight batch, but neither counts alone.
+        self.assertEqual(client.post("/labels", json=feedback).status_code, 200)
+        self.assertEqual(client.post("/classify", json=query).json["classifications"], ["on_time"])
+        yesterday = {
+            "FL_DATE": source["FlightDate"], "OP_UNIQUE_CARRIER": "AA", "ORIGIN": "JFK",
+            "DEST": "LAX", "CRS_DEP_TIME": 800, "CRS_ARR_TIME": 1200,
+            "CRS_ELAPSED_TIME": 240, "DISTANCE": 2475,
+        }
+        batch = {"mode": "sandbox", "request_id": "previous-day", "instances": [yesterday]}
+        self.assertEqual(client.post("/classify", json=batch).status_code, 200)
+        self.assertEqual(client.post("/labels", json=feedback).status_code, 200)
+        self.assertEqual(client.post("/classify", json=query).json["classifications"], ["severe_delay"])
+        self.assertEqual(
+            client.post("/classify", json={**query, "mode": "live"}).json["classifications"],
+            ["on_time"],
+        )
+        self.assertEqual(
+            client.post("/classify", json={"instances": [flight()]}).json["classifications"],
+            ["on_time"],
+        )
+        mixed = {**query, "instances": [source, flight(), flight(FlightDate="2025-05-16")]}
+        result = client.post("/classify", json=mixed)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["classifications"], ["on_time", "severe_delay", "on_time"])
+
+    def test_revisions_are_idempotent_and_respect_the_request_cutoff(self):
+        key = ("sandbox", "timed-batch")
+        store_batch(self.database, key, instances=[flight(FlightDate="2025-05-14")])
+        with mock.patch("flight_delay.leaderboard.time.time_ns", side_effect=[110, 130]):
+            store_batch(self.database, key, labels=["severe_delay"], outcomes=[{}], received_at_ns=100)
+            store_batch(self.database, key, labels=["severe_delay"], outcomes=[{}], received_at_ns=105)
+            store_batch(self.database, key, labels=["moderate_delay"], outcomes=[{}], received_at_ns=120)
+
+        service = KEY_SEPARATOR.join(["AA", "JFK", "LAX"])
+        for cutoff, expected in [(109, None), (120, [0.0, 1.0, 1]), (130, [1.0, 0.0, 1])]:
+            history = LeaderboardDelayHistory(self.database, "sandbox", ["2025-05-15"], cutoff)
+            snapshot = history.snapshot("2025-05-14", 100)
+            self.assertEqual(snapshot["risk"][0].get(service), expected)
 
 
 class UnknownCategoriesTests(unittest.TestCase):
