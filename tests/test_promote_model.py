@@ -53,6 +53,20 @@ class PromoteModelTest(unittest.TestCase):
                 decision = compare_production(client, "model", "a" * 40)
                 self.assertEqual(decision, {"approved": approved, "candidate_version": "32"})
 
+    @patch.dict("os.environ", DEPLOYED_MODEL_REVISION="31")
+    @patch("model_promotion.promote_model.test_macro_f1", return_value=0.38)
+    def test_promotes_when_feature_set_changes(self, _read_score):
+        client = Mock()
+        client.get_model_version_by_alias.return_value = SimpleNamespace(
+            version="32", tags={"feature_set": "baseline"}
+        )
+        client.get_model_version.return_value = SimpleNamespace(
+            version="31", tags={"feature_set": "historical_risk"}
+        )
+
+        decision = compare_production(client, "model", "a" * 40)
+        self.assertEqual(decision, {"approved": "true", "candidate_version": "32"})
+
 
 class ReusePrModelTest(unittest.TestCase):
     def test_records_validation_on_the_version_tested_for_the_pr_commit(self):

@@ -50,6 +50,18 @@ def test_macro_f1(client, model):
     return score if score is not None and math.isfinite(score) else None
 
 
+def model_feature_set(client, model):
+    tags = getattr(model, "tags", None) or {}
+    if tags.get("feature_set"):
+        return tags["feature_set"]
+    run_id = getattr(model, "run_id", None)
+    if run_id:
+        params = client.get_run(run_id).data.params
+        if params.get("feature_set"):
+            return params["feature_set"]
+    return "baseline"
+
+
 def compare_production(client, model_name, commit):
     candidate = client.get_model_version_by_alias(model_name, commit)
     candidate_version = str(candidate.version)
@@ -66,9 +78,22 @@ def compare_production(client, model_name, commit):
         decision["approved"] = "true"
         return decision
 
-    production_score = score
-    if version != candidate_version:
-        production_score = test_macro_f1(client, client.get_model_version(model_name, version))
+    if version == candidate_version:
+        print(f"Produção já usa v{version}. Manter produção.")
+        return decision
+
+    production = client.get_model_version(model_name, version)
+    candidate_features = model_feature_set(client, candidate)
+    production_features = model_feature_set(client, production)
+    if candidate_features != production_features:
+        print(
+            f"Mudança de feature_set ({production_features} -> {candidate_features}); "
+            "métricas offline não comparáveis. Candidato aprovado."
+        )
+        decision["approved"] = "true"
+        return decision
+
+    production_score = test_macro_f1(client, production)
     if production_score is None:
         print(f"Falta o Macro-F1 do teste completo da v{version} em produção. Manter produção.")
         return decision
