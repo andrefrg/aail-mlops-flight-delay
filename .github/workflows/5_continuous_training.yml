@@ -2,7 +2,7 @@ name: 5 - Continuous Training
 
 on:
   schedule:
-    - cron: '0 */6 * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       force_retrain:
@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       min_live_rows:
-        description: "Mínimo de voos live etiquetados para iniciar CT"
+        description: "Mínimo de voos live com rótulos novos para iniciar CT"
         type: number
         default: 500
 
@@ -82,6 +82,8 @@ jobs:
             --mount "type=bind,src=$RUNNER_TEMP/ct,dst=/tmp/ct" \
             --mount "type=bind,src=$GITHUB_OUTPUT,dst=/tmp/github-output" \
             -e HOME=/tmp -e GITHUB_OUTPUT=/tmp/github-output \
+            -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
+            -e MLFLOW_MODEL_NAME -e MLFLOW_EXPERIMENT_NAME \
             --entrypoint python "${{ steps.image.outputs.serving_image }}" \
             /app/scripts/check_ct_trigger.py \
               --output /tmp/ct/live_labeled.parquet \
@@ -144,6 +146,7 @@ jobs:
             --mount "type=bind,src=$GITHUB_WORKSPACE/data/processed,dst=/app/data/processed,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/ct,dst=/tmp/ct,readonly" \
             --mount "type=bind,src=$GITHUB_WORKSPACE/scripts/continuous_train.py,dst=/app/scripts/continuous_train.py,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/scripts/check_ct_trigger.py,dst=/app/scripts/check_ct_trigger.py,readonly" \
             --mount "type=bind,src=$GITHUB_OUTPUT,dst=/tmp/github-output" \
             -e HOME=/tmp -e GITHUB_OUTPUT=/tmp/github-output \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \

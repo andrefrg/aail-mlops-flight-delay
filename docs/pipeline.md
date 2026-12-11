@@ -79,23 +79,28 @@ em vez de inferir o comportamento pelo título de um commit.
 
 ## Continuous Training
 
-`5_continuous_training.yml` é um fluxo separado, agendado a cada seis horas
-(`0 */6 * * *`, UTC), com entrada manual. Tem três etapas:
+`5_continuous_training.yml` é um fluxo separado, agendado ao minuto 17 de
+cada hora (UTC), com entrada manual. Tem três etapas:
 
 1. Em `vm03`, `check_ct_trigger.py` consulta alertas `firing` do Prometheus e
    exporta voos `live` com labels recebidas da base de batches. Os gatilhos são
    `FlightFeatureDriftHigh`, `FlightGlobalSevereRecallLow`,
    `FlightSubgroupDegraded`, `FlightSubgroupSevereRecallDegraded` e
-   `FlightUnseenCategories`. Por omissão exige pelo menos 500 voos etiquetados.
-   `force_retrain=true` contorna a necessidade de alerta, mas mantém o mínimo.
+   `FlightUnseenCategories`. Por omissão exige pelo menos 500 voos em batches
+   etiquetados novos ou com rótulos revistos desde o último CT concluído.
+   `force_retrain=true` dispensa o alerta e mantém o mínimo.
 2. Em `vm01`, recupera `data/processed`, carrega e clona o pipeline apontado
    pelo alias `production`. Usa a amostra histórica anterior a 2023-06-24 e a
-   parte de treino dos voos live. A validação usa os últimos 20% dos dias live;
-   com uma única data, o script recorre a um corte por linhas. Compara original
-   e retreinado no mesmo conjunto live reservado, exigindo macro-F1 superior.
+   parte de treino dos voos live. A validação usa batches completos dos últimos
+   20% dos dias live. Batches que atravessam o corte ficam de fora. Exige dois
+   dias de treino e as três classes na validação. O retreinado só é aprovado
+   se superar produção na média do macro-F1 por batch.
 3. Regista `continuous-training` no MLflow. Se aprovado, avalia também o teste
    histórico, regista uma versão com alias `ct-candidate`, testa uma API
    temporária e atualiza `production` e a API com a versão numérica.
+   O MLflow guarda os batches usados em cada treino concluído, incluindo
+   candidatos rejeitados. Na primeira execução, são elegíveis todos os batches
+   disponíveis que cumpram a separação temporal.
 
 Este fluxo não volta a comparar todos os candidatos nem repete os três folds.
 Reutiliza a arquitetura/hiperparâmetros da produção e a imagem de serving
