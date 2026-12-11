@@ -97,32 +97,43 @@
       "max_iter": 5000
     },
     {
-      "name": "xgboost_baseline",
-      "estimator": "FlightXGBClassifier",
-      "feature_set": "baseline",
-      "n_estimators": 300,
-      "max_depth": 6,
-      "learning_rate": 0.05
+      "name": "regularized_dnn_compact_sqrt",
+      "estimator": "RegularizedTorchMLPClassifier",
+      "hidden_sizes": [
+        128,
+        64,
+        32
+      ],
+      "epochs": 60,
+      "batch_size": 512,
+      "learning_rate": 0.0003,
+      "class_weight": "sqrt_balanced",
+      "dropout": 0.2,
+      "weight_decay": 0.0001,
+      "patience": 8,
+      "min_delta": 0.001,
+      "validation_fraction": 0.15,
+      "validation_gap_days": 7,
+      "feature_set": "baseline"
     },
     {
-      "name": "xgboost_baseline_weighted",
-      "estimator": "FlightXGBClassifier",
-      "feature_set": "baseline",
-      "n_estimators": 300,
-      "max_depth": 6,
-      "learning_rate": 0.05,
-      "class_weight": {
-        "on_time": 1,
-        "moderate_delay": 1.5,
-        "severe_delay": 2.5
-      }
-    },
-    {
-      "name": "ebm_baseline",
-      "estimator": "ExplainableBoostingClassifier",
-      "feature_set": "baseline",
-      "max_rounds": 500,
-      "learning_rate": 0.04
+      "name": "regularized_dnn_small_sqrt_wd0.0001",
+      "estimator": "RegularizedTorchMLPClassifier",
+      "hidden_sizes": [
+        64,
+        32
+      ],
+      "epochs": 60,
+      "batch_size": 512,
+      "learning_rate": 0.0003,
+      "class_weight": "sqrt_balanced",
+      "dropout": 0.2,
+      "weight_decay": 0.0001,
+      "patience": 8,
+      "min_delta": 0.001,
+      "validation_fraction": 0.15,
+      "validation_gap_days": 7,
+      "feature_set": "baseline"
     }
   ],
   "selection_metric": "mean_validation_macro_f1"

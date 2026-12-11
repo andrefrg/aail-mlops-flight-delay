@@ -58,6 +58,11 @@ def validate_feature_schema(schema):
 def training_paths(config, prepared_dir=None):
     if prepared_dir is None:
         prepared_dir = ROOT / config["prepared_dir"] if "prepared_dir" in config else DATA
+    if "output_namespace" in config:
+        namespace = config["output_namespace"]
+        if not isinstance(namespace, str) or not namespace.isidentifier():
+            raise ValueError("output_namespace must be a valid identifier")
+        return TrainingPaths(prepared_dir, MODELS / namespace, REPORTS.with_name(namespace))
     if config.get("feature_set") == "extended_raw":
         return TrainingPaths(
             prepared_dir,
@@ -217,8 +222,9 @@ def fit(model, frame, feature_columns=BASE_FEATURES, *, history=None, cutoff=Non
         feature_options = {}
         if isinstance(model["features"], HistoricalFlightFeatures):
             feature_options = {"history": history, "cutoff": cutoff}
-        needs_validation = isinstance(classifier, RegularizedTorchMLPClassifier) or (
-            getattr(classifier, "early_stopping_rounds", None) is not None
+        needs_validation = hasattr(classifier, "validation_fraction") and (
+            isinstance(classifier, RegularizedTorchMLPClassifier)
+            or getattr(classifier, "early_stopping_rounds", None) is not None
             or getattr(classifier, "tune_thresholds", False)
         )
         if needs_validation:
@@ -515,7 +521,7 @@ def evaluate_model(config_path, *, prepared_dir=None):
 
 def write_results(config, selection, evaluated, paths=None):
     data, models_dir, reports = paths or training_paths(config)
-    separate = input_columns(config) != BASE_FEATURES or "history" in config
+    separate = models_dir != MODELS or input_columns(config) != BASE_FEATURES
     tables = reports / "tables" if separate else ROOT / "reports/tables"
     prefix = reports.name if separate else "baseline"
     tables.mkdir(parents=True, exist_ok=True)
