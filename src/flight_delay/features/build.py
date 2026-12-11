@@ -78,6 +78,29 @@ class FlightFeatures(TransformerMixin, BaseEstimator):
         return output
 
 
+def _hhmm_to_minutes(series):
+    strings = series.fillna("").astype(str).str.strip()
+    valid = valid_hhmm(strings)
+    values = numeric(strings)
+    minutes = (values.floordiv(100) % 24) * 60 + values.mod(100)
+    return minutes.where(valid, np.nan).astype(float)
+
+
+SCHEDULE_NUMERIC_COLUMNS = ("dep_minutes", "arr_minutes", "scheduled_speed")
+
+
+class ScheduleFlightFeatures(FlightFeatures):
+    """Add continuous departure/arrival minutes and scheduled speed from the 8 base inputs."""
+
+    def transform(self, X):
+        frame = canonical_inputs(X)
+        output = super().transform(frame)
+        output["dep_minutes"] = _hhmm_to_minutes(frame["CRSDepTime"])
+        output["arr_minutes"] = _hhmm_to_minutes(frame["CRSArrTime"])
+        output["scheduled_speed"] = (output["Distance"] / output["CRSElapsedTime"]).astype(float)
+        return output
+
+
 # Aliases for the published manifest and models that only stored column names.
 LEGACY_RAW_ALIASES = {
     "Flight_Number_Reporting_Airline": "OP_CARRIER_FL_NUM",

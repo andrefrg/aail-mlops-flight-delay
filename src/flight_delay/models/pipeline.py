@@ -19,6 +19,8 @@ from flight_delay.features.build import (
     ExtendedRawFlightFeatures,
     FlightFeatures,
     LEGACY_RAW_ALIASES,
+    SCHEDULE_NUMERIC_COLUMNS,
+    ScheduleFlightFeatures,
     categorical_columns,
     legacy_feature_schema,
     numeric_columns,
@@ -40,7 +42,12 @@ HISTORY_FEATURE_SETS = ("schedule_pressure", "historical_risk", "historical_cont
 
 def make_pipeline(variant, config):
     feature_set = variant.get("feature_set", "baseline")
-    if feature_set not in ("baseline", "extended_raw", *HISTORY_FEATURE_SETS):
+    if feature_set not in (
+        "baseline",
+        "schedule_enriched",
+        "extended_raw",
+        *HISTORY_FEATURE_SETS,
+    ):
         raise ValueError(f"Unsupported feature set: {feature_set}")
     if variant["name"] == "majority":
         return Pipeline(
@@ -54,6 +61,9 @@ def make_pipeline(variant, config):
     numerics = numeric_columns()
     historical_numerics = []
     features = FlightFeatures()
+    if feature_set == "schedule_enriched":
+        features = ScheduleFlightFeatures()
+        numerics += list(SCHEDULE_NUMERIC_COLUMNS)
     if feature_set in HISTORY_FEATURE_SETS:
         pressure = feature_set != "historical_risk"
         risk = feature_set != "schedule_pressure"
