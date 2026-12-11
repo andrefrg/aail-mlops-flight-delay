@@ -12,8 +12,11 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.error import URLError
 from urllib.request import urlopen
+import warnings
 
 import pandas as pd
+
+warnings.filterwarnings("ignore", category=FutureWarning, module="flight_delay.features.build")
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))

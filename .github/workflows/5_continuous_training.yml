@@ -2,7 +2,7 @@ name: 5 - Continuous Training
 
 on:
   schedule:
-    - cron: '30 * * * *'
+    - cron: '23,53 * * * *'
   workflow_dispatch:
     inputs:
       force_retrain:
@@ -211,6 +211,10 @@ jobs:
             "$SERVING_IMAGE"
           python3 -m unittest discover -s tests -p test_e2e.py -v
           docker update --restart unless-stopped "$PRODUCTION_CONTAINER"
+
+      - name: Mostrar logs do container temporário em caso de erro
+        if: failure()
+        run: docker logs "$STAGING_CONTAINER" || true
 
       - name: Remover container temporário
         if: always()
